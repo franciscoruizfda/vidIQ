@@ -19,7 +19,6 @@ import argparse
 import datetime as dt
 import os
 import re
-import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -79,68 +78,84 @@ def read(path):
         return fh.read()
 
 
+def parse_competitors(text):
+    videos = []
+    lines = [l for l in (text or '').splitlines() if l.strip() and ('|' in l or '\t' in l)]
+    for i, line in enumerate(lines):
+        f = [x.strip() for x in line.split('\t' if '\t' in line else '|')]
+        if len(f) > 7:  # el título contenía «|»: los 6 campos finales son fijos
+            f = [' | '.join(f[:len(f) - 6])] + f[len(f) - 6:]
+        f += [''] * 7
+        try:
+            cid = ytlib.video_id(f[6]) if f[6] else f'comp{i:07d}'
+        except ytlib.FetchError:
+            cid = f'comp{i:07d}'
+        c = ytlib.blank(cid)
+        c.update(title=f[0], channel_title=f[1] or None, views=human_number(f[2]), duration_s=duration(f[3]),
+                 published_at=human_age(f[4]), channel_subscribers=human_number(f[5]) if f[5] else None,
+                 rank=i + 1, source='aportado')
+        videos.append(c)
+    return videos
+
+
+def build(out, fields, description='', transcript_text=None, thumbnail_bytes=None, competitors_text=None, query=None):
+    """Escribe video.json, transcript.json, thumbnail.jpg y competitors.json con datos aportados."""
+    os.makedirs(out, exist_ok=True)
+    url = (fields.get('url') or '').strip()
+    vid = ytlib.video_id(url) if url else 'manual00000'
+    item = ytlib.blank(vid)
+    item.update(title=fields['title'], description=description or '',
+                tags=[t.strip() for t in (fields.get('tags') or '').split(',') if t.strip()],
+                channel_title=fields.get('channel') or None, views=human_number(fields.get('views')),
+                likes=human_number(fields.get('likes')), comments=human_number(fields.get('comments')),
+                channel_subscribers=human_number(fields.get('subs')), published_at=human_age(fields.get('published')),
+                duration_s=duration(fields.get('duration')), source='datos aportados por el usuario')
+    item['chapters'] = ytlib.chapters_from_description(item['description'], item['duration_s'])
+    access = {'metadatos': 'aportados manualmente', 'errores': []}
+    if thumbnail_bytes:
+        with open(os.path.join(out, 'thumbnail.jpg'), 'wb') as fh:
+            fh.write(thumbnail_bytes)
+        access['miniatura'] = 'aportada'
+    else:
+        access['miniatura'] = 'no disponible'
+    if transcript_text and transcript_text.strip():
+        segs = ytlib.parse_transcript(transcript_text)
+        ytlib.save_json(os.path.join(out, 'transcript.json'),
+                        {'meta': {'kind': 'aportada por el usuario'}, 'segments': segs})
+        access['transcripcion'] = f'aportada, {len(segs)} segmentos'
+    else:
+        access['transcripcion'] = 'no disponible'
+    item['_access'] = access
+    ytlib.save_json(os.path.join(out, 'video.json'), item)
+    videos = parse_competitors(competitors_text)
+    if videos:
+        ytlib.save_json(os.path.join(out, 'competitors.json'),
+                        {'query': query or 'selección manual', 'videos': videos,
+                         'fetched_at': ytlib.now_utc().isoformat()})
+    return item, len(videos)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--out', required=True)
     ap.add_argument('--url')
     ap.add_argument('--title', required=True)
     ap.add_argument('--description-file')
-    ap.add_argument('--tags')
-    ap.add_argument('--channel')
-    ap.add_argument('--views')
-    ap.add_argument('--likes')
-    ap.add_argument('--comments')
-    ap.add_argument('--subs')
-    ap.add_argument('--published')
-    ap.add_argument('--duration')
+    for name in ('tags', 'channel', 'views', 'likes', 'comments', 'subs', 'published', 'duration'):
+        ap.add_argument('--' + name)
     ap.add_argument('--thumbnail')
     ap.add_argument('--transcript')
     ap.add_argument('--competitors-file')
     ap.add_argument('--query')
     args = ap.parse_args()
-    os.makedirs(args.out, exist_ok=True)
-    vid = ytlib.video_id(args.url) if args.url else 'manual00000'
-    item = ytlib.blank(vid)
-    desc = read(args.description_file) if args.description_file else ''
-    item.update(title=args.title, description=desc,
-                tags=[t.strip() for t in (args.tags or '').split(',') if t.strip()],
-                channel_title=args.channel, views=human_number(args.views), likes=human_number(args.likes),
-                comments=human_number(args.comments), channel_subscribers=human_number(args.subs),
-                published_at=human_age(args.published), duration_s=duration(args.duration),
-                source='datos aportados por el usuario')
-    item['chapters'] = ytlib.chapters_from_description(desc, item['duration_s'])
-    access = {'metadatos': 'aportados manualmente', 'errores': []}
-    if args.thumbnail:
-        shutil.copyfile(args.thumbnail, os.path.join(args.out, 'thumbnail.jpg'))
-        access['miniatura'] = 'aportada'
-    else:
-        access['miniatura'] = 'no disponible'
-    if args.transcript:
-        segs = ytlib.parse_transcript(read(args.transcript))
-        ytlib.save_json(os.path.join(args.out, 'transcript.json'),
-                        {'meta': {'kind': 'aportada por el usuario'}, 'segments': segs})
-        access['transcripcion'] = f'aportada, {len(segs)} segmentos'
-    else:
-        access['transcripcion'] = 'no disponible'
-    item['_access'] = access
-    ytlib.save_json(os.path.join(args.out, 'video.json'), item)
-    if args.competitors_file:
-        videos = []
-        for i, line in enumerate(l for l in read(args.competitors_file).splitlines() if l.strip() and ('|' in l or '\t' in l)):
-            f = [x.strip() for x in line.split('\t' if '\t' in line else '|')]
-            if len(f) > 7:  # el título contenía «|»: los 6 campos finales son fijos
-                f = [' | '.join(f[:len(f) - 6])] + f[len(f) - 6:]
-            f += [''] * 7
-            cid = ytlib.video_id(f[6]) if f[6] else f'comp{i:07d}'
-            c = ytlib.blank(cid)
-            c.update(title=f[0], channel_title=f[1] or None, views=human_number(f[2]), duration_s=duration(f[3]),
-                     published_at=human_age(f[4]), channel_subscribers=human_number(f[5]) if f[5] else None,
-                     rank=i + 1, source='aportado')
-            videos.append(c)
-        ytlib.save_json(os.path.join(args.out, 'competitors.json'),
-                        {'query': args.query or 'selección manual', 'videos': videos,
-                         'fetched_at': ytlib.now_utc().isoformat()})
-        print(f'  competidores: {len(videos)}')
+    fields = {k: getattr(args, k) for k in ('url', 'title', 'tags', 'channel', 'views', 'likes', 'comments',
+                                            'subs', 'published', 'duration')}
+    thumb = open(args.thumbnail, 'rb').read() if args.thumbnail else None
+    item, n = build(args.out, fields, read(args.description_file) if args.description_file else '',
+                    read(args.transcript) if args.transcript else None, thumb,
+                    read(args.competitors_file) if args.competitors_file else None, args.query)
+    if n:
+        print(f'  competidores: {n}')
     print(f"OK  {item['title']!r} → {args.out}")
 
 

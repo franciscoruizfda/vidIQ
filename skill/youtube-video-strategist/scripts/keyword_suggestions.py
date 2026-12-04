@@ -27,6 +27,23 @@ MODIFIERS = {
 }
 
 
+def expand(query, lang='es', region=None, deep=False, pause=0.15):
+    """Devuelve [{'text', 'hits', 'best_rank'}] ordenado por repetición entre expansiones."""
+    seeds = [query]
+    if deep:
+        seeds += [f'{query} {c}' for c in string.ascii_lowercase]
+        mods = MODIFIERS.get(lang, MODIFIERS['en'])
+        seeds += [f'{m} {query}' for m in mods] + [f'{query} {m}' for m in mods]
+    counter, first_rank = collections.Counter(), {}
+    for seed in seeds:
+        for i, sug in enumerate(ytlib.suggestions(seed, lang, region)):
+            counter[sug] += 1
+            first_rank[sug] = min(first_rank.get(sug, 99), i)
+        time.sleep(pause)
+    rows = sorted(counter, key=lambda x: (-counter[x], first_rank[x]))
+    return [{'text': x, 'hits': counter[x], 'best_rank': first_rank[x]} for x in rows]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('query')
@@ -35,29 +52,16 @@ def main():
     ap.add_argument('--deep', action='store_true')
     ap.add_argument('--out')
     args = ap.parse_args()
-    seeds = [args.query]
-    if args.deep:
-        seeds += [f'{args.query} {c}' for c in string.ascii_lowercase]
-        mods = MODIFIERS.get(args.lang, MODIFIERS['en'])
-        seeds += [f'{m} {args.query}' for m in mods] + [f'{args.query} {m}' for m in mods]
-    counter, first_rank = collections.Counter(), {}
-    for seed in seeds:
-        try:
-            sugg = ytlib.suggestions(seed, args.lang, args.region)
-        except ytlib.FetchError as exc:
-            sys.exit(f'ERROR: {exc}')
-        for i, s in enumerate(sugg):
-            counter[s] += 1
-            first_rank[s] = min(first_rank.get(s, 99), i)
-        time.sleep(0.15)
-    rows = sorted(counter, key=lambda s: (-counter[s], first_rank[s]))
+    try:
+        rows = expand(args.query, args.lang, args.region, args.deep)
+    except ytlib.FetchError as exc:
+        sys.exit(f'ERROR: {exc}')
     if args.out:
         os.makedirs(args.out, exist_ok=True)
         ytlib.save_json(os.path.join(args.out, 'keywords.json'),
-                        {'seed': args.query, 'lang': args.lang, 'region': args.region,
-                         'suggestions': [{'text': s, 'hits': counter[s], 'best_rank': first_rank[s]} for s in rows]})
-    for s in rows:
-        print(f'{counter[s]:>3}  {s}')
+                        {'seed': args.query, 'lang': args.lang, 'region': args.region, 'suggestions': rows})
+    for r in rows:
+        print(f"{r['hits']:>3}  {r['text']}")
 
 
 if __name__ == '__main__':

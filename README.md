@@ -8,6 +8,10 @@ Estudio personal para explorar canales de YouTube y preparar videos largos.
 - Windows: descargar `docs/canal-lab-windows.zip`, extraer y abrir `Iniciar.cmd`.
 - Código de la aplicación local: `app/`. Requiere Python 3.11 o posterior.
 
+## Lupa: app para analizar videos
+
+`analizador/` es una app local (macOS, Windows, Linux) que se abre en el navegador: pegás el enlace de un video público y muestra el análisis completo con pestañas (resumen priorizado, miniatura, título y SEO, gancho y ritmo, canal, competencia, transcripción). En Mac: doble clic en `analizador/Abrir Lupa.command`. Detalles en `analizador/README.md`.
+
 ## Skill de análisis de videos
 
 `skill/youtube-video-strategist/` contiene la skill para Claude que analiza a fondo videos públicos de YouTube: título, miniatura (métricas y vistas previas a tamaño móvil), descripción, capítulos, etiquetas, SEO y palabras clave, gancho y estructura desde la transcripción, engagement relativo, outliers del canal y competencia en la búsqueda. Entrega recomendaciones priorizadas, variantes de título y miniatura, apertura reescrita y un plan de prueba. Instrucciones en `skill/youtube-video-strategist/README.md`. El ZIP para instalarla se publica en `docs/youtube-video-strategist.zip`; regeneralo después de cambiar la skill:

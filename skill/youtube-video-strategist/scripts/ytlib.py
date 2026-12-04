@@ -140,9 +140,10 @@ def parse_date(value):
     if re.fullmatch(r'\d{8}', value):
         return dt.datetime.strptime(value, '%Y%m%d').replace(tzinfo=dt.timezone.utc)
     try:
-        return dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
+        d = dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
     except ValueError:
         return None
+    return d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)
 
 
 def to_int(value):

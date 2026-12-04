@@ -1,0 +1,402 @@
+'use strict';
+const TOKEN = document.querySelector('meta[name="lupa-token"]').content;
+const $app = document.getElementById('app');
+const AREAS = ['título', 'miniatura', 'gancho', 'estructura', 'contenido', 'seo', 'descripción', 'etiquetas', 'engagement', 'posicionamiento', 'canal'];
+const STEP_LABEL = {video: 'Datos del video, miniatura y transcripción', canal: 'Videos del canal (línea base)',
+  competencia: 'Competencia en la búsqueda', 'análisis': 'Análisis e informe', error: 'Error'};
+let pollTimer = null;
+let current = null;
+
+// ---------------------------------------------------------------- utilidades
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const num = n => n == null ? 'n/d' : Number(n).toLocaleString('es-AR', {maximumFractionDigits: 2});
+const compact = n => n == null ? 'n/d' : Intl.NumberFormat('es-AR', {notation: 'compact', maximumFractionDigits: 1}).format(n);
+const secs = t => { if (t == null) return null; const p = String(t).split(':').map(Number); return p.reduce((a, b) => a * 60 + b, 0); };
+const hms = s => { if (s == null) return 'n/d'; s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; };
+const scoreClass = s => s == null ? 'na' : s >= 8 ? 'good' : s >= 5 ? 'mid' : 'bad';
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Lupa-Token': TOKEN}, body: JSON.stringify(body)};
+  const r = await fetch(path, opt);
+  const data = await r.json().catch(() => ({error: 'Respuesta no válida del servidor.'}));
+  if (!r.ok) throw new Error(data.error || 'Error ' + r.status);
+  return data;
+}
+
+function toast(msg, bad) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.className = 'show' + (bad ? ' bad' : '');
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.className = '', 4000);
+}
+
+// los estilos dinámicos se aplican por CSSOM (la política de seguridad bloquea style="" en línea)
+function applyDynamic(root = $app) {
+  root.querySelectorAll('[data-w]').forEach(e => e.style.width = e.dataset.w + '%');
+  root.querySelectorAll('[data-h]').forEach(e => e.style.height = e.dataset.h + '%');
+  root.querySelectorAll('[data-left]').forEach(e => e.style.left = e.dataset.left + '%');
+  root.querySelectorAll('[data-bg]').forEach(e => e.style.background = e.dataset.bg);
+}
+
+function render(html) { $app.innerHTML = html; applyDynamic(); $app.focus({preventScroll: true}); }
+
+// ---------------------------------------------------------------- rutas
+function route() {
+  clearInterval(pollTimer);
+  const h = location.hash.slice(1) || '/';
+  const [, view, id] = h.split('/');
+  document.querySelectorAll('.top nav a').forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#/' + (view || '')));
+  if (!view) return home();
+  if (view === 'r') return report(id, h.split('/')[3] || 'resumen');
+  if (view === 'job') return job(id);
+  if (view === 'manual') return manual();
+  if (view === 'ideas') return ideas();
+  if (view === 'ajustes') return settings();
+  home();
+}
+window.addEventListener('hashchange', route);
+
+// ---------------------------------------------------------------- inicio
+async function home() {
+  render(`<section class="hero">
+    <h1>¿Por qué este video funciona, o no?</h1>
+    <p>Pegá el enlace de cualquier video público. Lupa revisa título, miniatura, SEO, gancho y ritmo,
+    lo compara con el canal y con la competencia, y te dice qué cambiar primero.</p>
+    <form id="go" class="go">
+      <input id="url" type="url" required placeholder="https://www.youtube.com/watch?v=…" aria-label="Enlace del video" autocomplete="off">
+      <button>Analizar</button>
+    </form>
+    <details class="advanced"><summary>Opciones</summary>
+      <div class="grid2">
+        <label>Búsqueda para comparar competencia<input id="query" placeholder="Se infiere del título si queda vacío"></label>
+        <label>Palabra clave principal<input id="keyword" placeholder="Opcional"></label>
+        <label>Objetivo del video<select id="goal"><option value="ambos">Búsqueda y recomendados</option>
+          <option value="busqueda">Sobre todo búsqueda</option><option value="sugeridos">Sobre todo recomendados</option></select></label>
+        <label>Región / idioma de búsqueda<span class="row"><input id="region" maxlength="2" placeholder="AR"><input id="lang" maxlength="5" placeholder="es"></span></label>
+        <label class="check"><input id="channel" type="checkbox" checked> Comparar con el canal</label>
+        <label class="check"><input id="competitors" type="checkbox" checked> Comparar con la competencia</label>
+      </div>
+    </details>
+    <div id="status" class="chips"></div>
+  </section>
+  <section><h2>Análisis guardados</h2><div id="history" class="history"><p class="muted">Cargando…</p></div></section>`);
+  document.getElementById('go').onsubmit = async e => {
+    e.preventDefault();
+    const v = id => document.getElementById(id);
+    try {
+      const j = await api('/api/analyze', {url: v('url').value, query: v('query').value, keyword: v('keyword').value,
+        goal: v('goal').value, region: v('region').value.toUpperCase(), lang: v('lang').value,
+        channel: v('channel').checked, competitors: v('competitors').checked});
+      location.hash = '#/job/' + j.id;
+    } catch (err) { toast(err.message, true); }
+  };
+  api('/api/status').then(s => {
+    document.getElementById('status').innerHTML =
+      chip(s.ytdlp, 'yt-dlp', 'pip3 install yt-dlp') + chip(s.api_key, 'API de YouTube', 'opcional, en Ajustes') +
+      chip(s.pillow, 'Análisis de miniatura', 'pip3 install pillow') +
+      (!s.ytdlp && !s.api_key ? '<p class="warn">Sin yt-dlp ni API key solo se obtiene el título. Instalá yt-dlp o usá la <a href="#/manual">carga manual</a>.</p>' : '');
+  }).catch(() => {});
+  try {
+    const list = await api('/api/reports');
+    document.getElementById('history').innerHTML = list.length ? list.map(r => `<a class="card hist" href="#/r/${r.id}">
+      ${r.thumbnail ? `<img src="/files/${r.id}/thumbnail.jpg" alt="">` : '<div class="noimg">sin miniatura</div>'}
+      <div><strong>${esc(r.title)}</strong><span class="muted">${esc(r.channel || '')} · ${compact(r.views)} vistas</span>
+      <span class="muted">${new Date(r.created).toLocaleString('es-AR', {hour12: false})}</span>
+      <span class="pill ${scoreClass(r.average)}">promedio ${r.average ?? 'n/d'}</span>${r.alerts ? `<span class="pill bad">${r.alerts} prioridad alta</span>` : ''}</div></a>`).join('')
+      : '<p class="muted">Todavía no analizaste ningún video.</p>';
+  } catch (err) { document.getElementById('history').textContent = err.message; }
+}
+const chip = (ok, label, hint) => `<span class="chip ${ok ? 'ok' : 'off'}" title="${esc(ok ? 'Disponible' : hint)}">${ok ? '✓' : '–'} ${label}${ok ? '' : ` <small>${esc(hint)}</small>`}</span>`;
+
+// ---------------------------------------------------------------- progreso
+function job(id) {
+  render(`<section class="card narrow"><h1>Analizando…</h1><ol id="steps" class="steps"></ol><p id="jobmsg" class="muted">Esto puede tardar entre 20 segundos y un par de minutos.</p></section>`);
+  const tick = async () => {
+    let j;
+    try { j = await api('/api/jobs/' + id); } catch (err) { clearInterval(pollTimer); document.getElementById('jobmsg').textContent = err.message; return; }
+    const order = ['video', 'canal', 'competencia', 'análisis'];
+    const steps = order.map(n => j.steps.find(s => s.step === n) || {step: n, status: 'pending', detail: ''}).concat(j.steps.filter(s => !order.includes(s.step)));
+    document.getElementById('steps').innerHTML = steps.map(s => `<li class="${s.status}"><span class="ico">${{ok: '✓', error: '!', running: '◌', pending: '·'}[s.status] || '·'}</span>
+      <div><strong>${esc(STEP_LABEL[s.step] || s.step)}</strong><small>${esc(s.detail || '')}</small></div></li>`).join('');
+    if (j.status === 'done') { clearInterval(pollTimer); location.hash = '#/r/' + j.report; }
+    if (j.status === 'error') {
+      clearInterval(pollTimer);
+      document.getElementById('jobmsg').innerHTML = `<span class="warn">No se pudo obtener el video: ${esc(j.error)}</span><br>
+        Probá instalar o actualizar yt-dlp (<code>pip3 install -U yt-dlp</code>), agregar una API key en <a href="#/ajustes">Ajustes</a>
+        o cargar los datos en <a href="#/manual">Carga manual</a>.`;
+    }
+  };
+  tick(); pollTimer = setInterval(tick, 1200);
+}
+
+// ---------------------------------------------------------------- informe
+const TABS = [['resumen', 'Resumen'], ['miniatura', 'Miniatura'], ['titulo', 'Título y SEO'], ['gancho', 'Gancho y ritmo'],
+  ['canal', 'Canal'], ['competencia', 'Competencia'], ['transcripcion', 'Transcripción']];
+
+async function report(id, tab) {
+  if (!current || current.id !== id) {
+    render('<p class="muted">Cargando informe…</p>');
+    try { current = await api('/api/reports/' + id); } catch (err) { render(`<p class="warn">${esc(err.message)}</p>`); return; }
+  }
+  const r = current, v = r.video, S = r.sections;
+  const views = {resumen: tabSummary, miniatura: tabThumb, titulo: tabTitle, gancho: tabHook, canal: tabChannel,
+    competencia: tabComp, transcripcion: tabTranscript};
+  render(`<section class="rhead">
+    ${r.files.includes('thumbnail.jpg') ? `<img class="rthumb" src="/files/${id}/thumbnail.jpg" alt="Miniatura">` : ''}
+    <div><h1>${esc(v.title)}</h1>
+      <p class="muted">${esc(v.channel_title || '')}${v.channel_subscribers ? ' · ' + compact(v.channel_subscribers) + ' suscriptores' : ''}
+       · ${(v.published_at || '').slice(0, 10)} · ${esc(v.duration)} (${esc(v.format)})</p>
+      <div class="stats"><span><b>${compact(v.views)}</b> vistas</span><span><b>${compact(v.likes)}</b> me gusta</span>
+        <span><b>${compact(v.comments)}</b> comentarios</span><span>palabra clave: <b>${esc(r.keyword || 'n/d')}</b> <small>(${esc(r.keyword_source)})</small></span></div>
+      <div class="actions"><a class="button ghost" href="${esc(v.url)}" target="_blank" rel="noreferrer">Ver en YouTube</a>
+        <a class="button ghost" href="/files/${id}/report.md?download">Descargar informe .md</a>
+        <button class="ghost" id="copy">Copiar pedido para Claude</button>
+        <button class="ghost danger" id="del">Eliminar</button></div>
+      <form id="redo" class="redo"><label>Palabra clave<input id="redokw" value="${esc(r.keyword || '')}" placeholder="vacío = inferir"></label>
+        <select id="redogoal">${[['ambos', 'Búsqueda y recomendados'], ['busqueda', 'Búsqueda'], ['sugeridos', 'Recomendados']].map(([k, l]) => `<option value="${k}" ${r.goal === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <button class="ghost">Recalcular</button></form>
+    </div></section>
+    <nav class="tabs">${TABS.map(([k, l]) => `<a href="#/r/${id}/${k}" class="${k === tab ? 'active' : ''}">${l}</a>`).join('')}</nav>
+    <section class="tab">${(views[tab] || tabSummary)(r, S, id)}</section>`);
+  document.getElementById('copy').onclick = () => copyPrompt(id);
+  const del = document.getElementById('del');
+  del.onclick = async () => {
+    if (!del.dataset.armed) { del.dataset.armed = '1'; del.textContent = 'Confirmar: eliminar'; return; }
+    await api(`/api/reports/${id}/delete`, {}); current = null; location.hash = '#/';
+  };
+  document.getElementById('redo').onsubmit = async e => {
+    e.preventDefault();
+    try {
+      await api(`/api/reports/${id}/reanalyze`, {keyword: document.getElementById('redokw').value, goal: document.getElementById('redogoal').value});
+      current = null; report(id, tab); toast('Análisis recalculado.');
+    } catch (err) { toast(err.message, true); }
+  };
+  const more = document.getElementById('kwmore');
+  if (more) more.onclick = () => { location.hash = '#/ideas'; setTimeout(() => { const q = document.getElementById('kq'); if (q) { q.value = r.keyword || ''; document.getElementById('kform').requestSubmit(); } }, 50); };
+}
+
+function recItem(x) {
+  return `<li class="rec ${x.level}"><div class="rtop"><span class="pill ${x.level}">${esc(x.level)}</span><span class="area">${esc(x.area)}</span>
+    ${x.effort ? `<span class="muted">esfuerzo ${esc(x.effort)}</span>` : ''}</div><p>${esc(x.msg)}</p>${x.action ? `<p class="act">→ ${esc(x.action)}</p>` : ''}
+    ${x.evidence ? `<blockquote>${esc(String(x.evidence).slice(0, 260))}</blockquote>` : ''}</li>`;
+}
+
+function tabSummary(r) {
+  const sc = r.scorecard;
+  const editable = r.recommendations.filter(x => ['título', 'miniatura', 'descripción', 'seo', 'etiquetas'].includes(x.area));
+  const next = r.recommendations.filter(x => !['título', 'miniatura', 'descripción', 'seo', 'etiquetas'].includes(x.area));
+  return `<div class="cols"><div class="card"><h2>Tablero</h2><p class="muted small">Rúbrica editorial: 10 = sin señales de problema. No es una probabilidad de éxito.</p>
+    <ul class="scores">${AREAS.map(a => `<li><span>${a}</span><div class="bar"><i class="${scoreClass(sc[a])}" data-w="${(sc[a] ?? 0) * 10}"></i></div><b>${sc[a] ?? '–'}</b></li>`).join('')}</ul>
+    <h3>Material analizado</h3><ul class="plain small">${Object.entries(r.access || {}).map(([k, v]) => `<li><b>${esc(k)}:</b> ${esc(Array.isArray(v) ? (v.join('; ') || 'ninguno') : v)}</li>`).join('')}</ul>
+    ${(r.steps || []).filter(s => s.status === 'error').map(s => `<p class="warn small">${esc(STEP_LABEL[s.step] || s.step)}: ${esc(s.detail)}</p>`).join('')}
+    </div>
+    <div><div class="card"><h2>Qué cambiar ya <small class="muted">(sin reeditar el video)</small></h2>
+      ${editable.length ? `<ol class="recs">${editable.map(recItem).join('')}</ol>` : '<p class="muted">Nada urgente en título, miniatura ni metadatos.</p>'}</div>
+    <div class="card"><h2>Para la edición o el próximo video</h2>
+      ${next.length ? `<ol class="recs">${next.map(recItem).join('')}</ol>` : '<p class="muted">Sin señales automáticas. Revisá la pestaña Gancho y ritmo.</p>'}</div>
+    ${r.strengths.length ? `<div class="card"><h2>Fortalezas</h2><ul class="recs">${r.strengths.map(recItem).join('')}</ul></div>` : ''}
+    ${r.observations.length ? `<div class="card"><h2>Para verificar</h2><ul class="recs">${r.observations.map(recItem).join('')}</ul></div>` : ''}
+    <div class="card"><h2>Lo que falta: la lectura editorial</h2><p>Lupa mide; las variantes de título, los conceptos de miniatura y la apertura reescrita
+      los escribe Claude con la skill. Usá <b>Copiar pedido para Claude</b> y pegalo en un chat con la skill instalada.</p></div></div></div>`;
+}
+
+function metricRows(rows) { return `<table class="kv">${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join('')}</table>`; }
+
+function tabThumb(r, S, id) {
+  const m = S.miniatura.metrics;
+  if (m.available === false) return `<div class="card"><p>Sin miniatura o sin Pillow para medirla. ${esc(m.note || '')}</p></div>`;
+  const pm = m.peer_medians || {};
+  return `<div class="cols"><div class="card"><h2>Cómo se ve en el feed</h2>
+    <div class="previews"><figure><img src="/files/${id}/thumb_mobile.png" alt=""><figcaption>Celular</figcaption></figure>
+    <figure><img src="/files/${id}/thumb_small.png" alt=""><figcaption>Sugeridos</figcaption></figure>
+    <figure><img src="/files/${id}/thumb_gray.png" alt=""><figcaption>Sin color (legibilidad)</figcaption></figure></div>
+    <h3>Colores dominantes</h3><div class="swatches">${m.dominant_colors.map(c => `<span data-bg="${esc(c.hex)}" title="${esc(c.hex)}"><small>${Math.round(c.share * 100)}%</small></span>`).join('')}</div>
+    <h3>Dónde está la información (energía visual 3×3)</h3><div class="grid3">${m.grid_energy.flat().map(x => `<span data-bg="rgba(255,90,60,${Math.min(1, x * 4).toFixed(2)})">${(x * 100).toFixed(0)}</span>`).join('')}</div></div>
+    <div class="card"><h2>Métricas</h2>${metricRows([
+      ['Resolución', `${m.width}×${m.height}`], ['Contraste a tamaño chico', `${m.contrast_small} <small class="muted">(competencia ${num(pm.contrast)})</small>`],
+      ['Brillo (0-255)', `${m.brightness} <small class="muted">(competencia ${num(pm.brightness)})</small>`],
+      ['Saturación', `${m.saturation} <small class="muted">(competencia ${num(pm.saturation)})</small>`],
+      ['Colorido', `${m.colorfulness} <small class="muted">(competencia ${num(pm.colorfulness)})</small>`],
+      ['Desorden visual', `${m.edge_density} <small class="muted">(competencia ${num(pm.edge_density)})</small>`],
+      ['Ocupación de la esquina de la duración', m.corner_busy], ['Diferencia con la competencia', m.distinctiveness_vs_peers ?? 'n/d']])}
+    <ol class="recs">${S.miniatura.flags.map(recItem).join('') || '<li class="muted">Sin alertas técnicas.</li>'}</ol>
+    <p class="muted small">Las métricas no ven caras, texto ni emociones: mirá las vistas previas.</p></div></div>
+    ${r.files.includes('comparison_grid.png') ? `<div class="card"><h2>Entre la competencia</h2><p class="muted small">Borde rojo: el video analizado.</p><img class="wide" src="/files/${id}/comparison_grid.png" alt="Grilla de miniaturas"></div>` : ''}`;
+}
+
+function tabTitle(r, S) {
+  const t = S.titulo.metrics, d = S.descripcion.metrics, g = S.etiquetas.metrics, comp = S.competencia?.metrics;
+  return `<div class="cols"><div class="card"><h2>Título</h2>
+    <p class="mobile-title">${esc(t.visible_mobile_aprox)}</p><p class="muted small">Así se vería aproximadamente en el celular.</p>
+    ${metricRows([['Caracteres / palabras', `${t.chars} / ${t.words}`], ['Número, pregunta', `${t.has_number ? 'sí' : 'no'}, ${t.question ? 'sí' : 'no'}`],
+      ['Primera / segunda persona', `${t.first_person ? 'sí' : 'no'} / ${t.second_person ? 'sí' : 'no'}`], ['Mayúsculas', Math.round(t.caps_ratio * 100) + '%'],
+      ['Disparadores', esc([...t.curiosity, ...t.emotion].join(', ') || 'ninguno')],
+      ['Palabra clave en el título', t.keyword_in_title == null ? 'n/d' : t.keyword_in_title ? 'sí' : 'no'],
+      ...(t.competitor_title_len_median != null ? [['Competencia: largo mediano', t.competitor_title_len_median], ['Similitud máx. con un competidor', t.max_similarity_to_competitor]] : [])])}
+    <ol class="recs">${S.titulo.flags.map(recItem).join('')}</ol>
+    <h3>Palabras clave candidatas</h3><ul class="plain">${(r.keyword_candidates || []).map(([s, k]) => `<li>${esc(k)} <small class="muted">${s}</small></li>`).join('') || '<li class="muted">—</li>'}</ul>
+    <button class="ghost" id="kwmore">Buscar ideas de palabras clave</button></div>
+    <div class="card"><h2>Descripción y capítulos</h2><blockquote>${esc(d.first_150 || '(vacía)')}</blockquote>
+    ${metricRows([['Caracteres', d.chars], ['Enlaces', `${d.links} ${d.link_domains?.length ? '<small class="muted">' + esc(d.link_domains.join(', ')) + '</small>' : ''}`],
+      ['Hashtags', `${d.hashtag_count} ${d.hashtags?.length ? '<small class="muted">#' + esc(d.hashtags.slice(0, 8).join(' #')) + '</small>' : ''}`],
+      ['Capítulos', d.chapters], ['Palabra clave en las primeras líneas', d.keyword_in_first_150 ? 'sí' : 'no']])}
+    ${d.chapter_check?.list?.length ? `<ul class="plain small">${d.chapter_check.list.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
+    <ol class="recs">${S.descripcion.flags.map(recItem).join('')}</ol>
+    <h3>Etiquetas (${g.count}, ≈${g.chars_aprox} car.)</h3><div class="tags">${(g.tags || []).map(x => `<span>${esc(x)}</span>`).join('') || '<span class="muted">sin etiquetas públicas</span>'}</div>
+    <ol class="recs">${S.etiquetas.flags.map(recItem).join('')}</ol>
+    ${comp?.missing_phrases?.length ? `<h3>Frases de la competencia que no usás</h3><div class="tags">${comp.missing_phrases.map(x => `<span>${esc(x)}</span>`).join('')}</div>` : ''}</div></div>`;
+}
+
+function tabHook(r, S) {
+  const T = S.transcripcion;
+  if (!T) return `<div class="card"><p>No hay transcripción. En YouTube abrí «…Más» en la descripción → «Mostrar transcripción», copiala y usá la <a href="#/manual">carga manual</a>.</p></div>`;
+  const m = T.metrics, h = m.hook || {}, dur = r.video.duration_s || 1;
+  const deciles = m.pace_deciles || [];
+  const maxw = Math.max(1, ...deciles.map(b => b.wpm || 0));
+  const marks = [...(m.cta_at || []).map(t => ['cta', t, 'Llamado a la acción']), ...(m.open_loops_at || []).map(t => ['loop', t, 'Bucle abierto']),
+    ...(m.outro_signals_at || []).map(t => ['outro', t, 'Señal de cierre']), ...(m.speech_gaps_over_6s || []).map(g => ['gap', g.at, `Silencio de ${g.seconds} s`])];
+  return `<div class="cols"><div class="card"><h2>Los primeros 30 segundos</h2><blockquote>${esc(h.first_30s || m.hook_first_75_words || '')}</blockquote>
+    ${metricRows([['Primera voz', esc(h.first_speech_at || 'n/d')], ['Tema del título mencionado en', esc(h.first_title_word_at || 'nunca')],
+      ['Palabra clave mencionada en', esc(h.keyword_first_at || 'n/d')], ['Promesa en el primer minuto', esc((h.promise_60s || []).join(', ') || 'no')],
+      ['Bucles abiertos en el primer minuto', esc((h.open_loops_60s || []).join(', ') || 'no')], ['Relleno en 30 s', esc((h.intro_fluff_30s || []).join(', ') || 'no')]])}
+    <ol class="recs">${T.flags.filter(f => f.area === 'gancho').map(recItem).join('')}</ol></div>
+    <div class="card"><h2>Ritmo</h2>${metricRows([['Palabras', num(m.words)], ['Palabras por minuto', num(m.wpm)], ['Preguntas', m.questions],
+      ['Contrastes cada 100 palabras', num(m.contrast_per_100w)], ['Muletillas cada 100 palabras', num(m.filler_per_100w)]])}
+    <div class="pace">${deciles.map(b => `<div title="${esc(b.from)}–${esc(b.to)}: ${num(b.wpm)} palabras/min"><i data-h="${Math.round((b.wpm || 0) / maxw * 100)}"></i><small>${esc(b.from)}</small></div>`).join('')}</div>
+    <p class="muted small">Palabras por minuto en cada décimo del video. Un tramo bajo puede ser una demostración visual o un tiempo muerto.</p>
+    <h3>Línea de tiempo</h3><div class="timeline">${marks.map(([k, t, l]) => `<span class="mk ${k}" data-left="${Math.min(100, (secs(t) || 0) / dur * 100).toFixed(1)}" title="${esc(l)} · ${esc(t)}"></span>`).join('')}</div>
+    <div class="legend"><span class="mk cta"></span>CTA <span class="mk loop"></span>bucle <span class="mk outro"></span>cierre <span class="mk gap"></span>silencio</div></div></div>
+    <div class="cols"><div class="card"><h2>Estructura y contenido</h2><ol class="recs">${T.flags.filter(f => f.area !== 'gancho').map(recItem).join('') || '<li class="muted">Sin alertas.</li>'}</ol></div>
+    <div class="card"><h2>¿Cumple la promesa del título?</h2><table class="kv">${(m.title_words_in_speech || []).map(p => `<tr><th>${esc(p.word)}</th><td>${p.count}× ${p.first_at ? '<small class="muted">desde ' + esc(p.first_at) + '</small>' : '<span class="warn">no aparece</span>'}</td></tr>`).join('')}</table>
+    ${m.chapters ? `<h3>Capítulos</h3><table class="kv">${m.chapters.map(c => `<tr><th>${esc(c.start)} ${esc(c.title)}</th><td>${esc(c.len)} · ${Math.round((c.share || 0) * 100)}%</td></tr>`).join('')}</table>` : ''}
+    ${m.last_30s ? `<h3>Últimos 30 segundos</h3><blockquote>${esc(m.last_30s)}</blockquote>` : ''}</div></div>`;
+}
+
+function tabChannel(r, S) {
+  if (!S.canal) return '<div class="card"><p>No se obtuvieron videos del canal. Activá «Comparar con el canal» al analizar (requiere yt-dlp o API key).</p></div>';
+  const c = S.canal.metrics, tp = c.title_patterns, oa = c.owner_analytics;
+  return `<div class="cols"><div class="card"><h2>¿Rindió más o menos de lo normal?</h2>
+    <div class="big ${c.outlier_vs_median >= 1.5 ? 'good' : c.outlier_vs_median < 0.8 ? 'bad' : 'mid'}">${c.outlier_vs_median ?? 'n/d'}×</div>
+    <p class="muted">las vistas de la mediana del canal (${num(c.median_views)} vistas, ${c.n} videos de referencia).</p>
+    ${metricRows([['Frente a videos más antiguos', `${c.outlier_vs_older ?? 'n/d'}× (n=${c.n_older ?? 0})`], ['Duración mediana del canal', esc(c.median_duration || 'n/d')],
+      ['Días entre subidas (mediana)', num(c.median_days_between_uploads)], ['Última subida', c.last_upload_days_ago != null ? `hace ${c.last_upload_days_ago} días` : 'n/d']])}
+    <ol class="recs">${S.canal.flags.map(recItem).join('')}</ol>
+    ${oa ? `<h3>Analytics del propietario</h3>${metricRows([['% medio visto (mediana)', num(oa.median.averageViewPercentage)], ['Este video', num(oa.target?.averageViewPercentage)]])}` : ''}
+    <p class="muted small">Sesgo: las vistas acumuladas favorecen a los videos antiguos.</p></div>
+    <div class="card"><h2>Mejores videos del canal</h2><ol class="plain">${(c.top || []).map(x => `<li>${esc(x.title)} <small class="muted">${compact(x.views)} · ${x.x_median}× · ${x.age_days} días</small></li>`).join('')}</ol>
+    <h2>Menos vistos</h2><ol class="plain">${(c.bottom || []).map(x => `<li>${esc(x.title)} <small class="muted">${compact(x.views)} · ${x.age_days} días</small></li>`).join('')}</ol>
+    ${tp ? `<h3>Títulos: 25% superior vs 25% inferior</h3>${metricRows([['Largo mediano', `${num(tp.top_25.len)} vs ${num(tp.bottom_25.len)}`],
+      ['Con números', `${tp.top_25.number} vs ${tp.bottom_25.number}`], ['Con pregunta', `${tp.top_25.question} vs ${tp.bottom_25.question}`],
+      ['En primera persona', `${tp.top_25.first_person} vs ${tp.bottom_25.first_person}`]])}
+      <div class="tags">${tp.top_phrases.map(([p, n]) => `<span>${esc(p)} ×${n}</span>`).join('')}</div>` : ''}</div></div>`;
+}
+
+function tabComp(r, S, id) {
+  if (!S.competencia) return '<div class="card"><p>Sin competencia. Activá «Comparar con la competencia» o cargala en la carga manual.</p></div>';
+  const c = S.competencia.metrics;
+  const vids = (current.competitor_thumbs || []);
+  return `<div class="card"><h2>Búsqueda: «${esc(c.query)}»</h2>
+    ${metricRows([['Videos', c.n], ['Vistas medianas', num(c.median_views)], ['Duración mediana', esc(c.median_duration)],
+      ['Publicados en el último año', c.share_published_last_year != null ? Math.round(c.share_published_last_year * 100) + '%' : 'n/d'],
+      ['Posición del video analizado', c.target_rank || 'no aparece'], ['Duración frente a la mediana', c.duration_vs_median ? c.duration_vs_median + '×' : 'n/d']])}
+    <ol class="recs">${S.competencia.flags.map(recItem).join('')}</ol>
+    <h3>Frases comunes en los títulos</h3><div class="tags">${(c.common_title_phrases || []).map(([p, n]) => `<span>${esc(p)} ×${n}</span>`).join('')}</div>
+    <h3>Los más vistos</h3><table class="list"><tr><th>Video</th><th>Canal</th><th>Vistas</th><th>Antigüedad</th><th>Duración</th></tr>
+    ${(c.top_by_views || []).map(x => `<tr><td>${esc(x.title)}</td><td>${esc(x.channel || '')}</td><td>${compact(x.views)}</td><td>${x.age_days} d</td><td>${esc(x.duration)}</td></tr>`).join('')}</table>
+    ${c.small_channel_breakouts?.length ? `<h3>Canales chicos que superan sus suscriptores</h3><table class="list"><tr><th>Video</th><th>Vistas</th><th>Suscriptores</th><th>Vistas/sub</th></tr>
+      ${c.small_channel_breakouts.map(x => `<tr><td>${esc(x.title)}</td><td>${compact(x.views)}</td><td>${compact(x.subs)}</td><td>${x.views_per_sub}</td></tr>`).join('')}</table>` : ''}
+    ${vids.length ? `<h3>Miniaturas</h3><div class="thumbs">${vids.map(f => `<img src="/files/${id}/competitor_thumbs/${esc(f)}" alt="">`).join('')}</div>` : ''}</div>`;
+}
+
+function tabTranscript(r) {
+  if (!r.transcript) return '<div class="card"><p>Sin transcripción.</p></div>';
+  return `<div class="card"><h2>Transcripción</h2><input id="tsearch" placeholder="Buscar en la transcripción"><div id="tlist" class="transcript">${r.transcript.map(s =>
+    `<p><a href="${esc(r.video.url)}&t=${Math.floor(s.start || 0)}s" target="_blank" rel="noreferrer">${hms(s.start)}</a> ${esc(s.text)}</p>`).join('')}</div></div>`;
+}
+document.addEventListener('input', e => {
+  if (e.target.id !== 'tsearch') return;
+  const q = e.target.value.toLowerCase();
+  document.querySelectorAll('#tlist p').forEach(p => p.hidden = q && !p.textContent.toLowerCase().includes(q));
+});
+
+async function copyPrompt(id) {
+  try {
+    const md = await (await fetch(`/files/${id}/report.md`)).text();
+    const text = `Usá la skill youtube-video-strategist. Abajo está el informe base que calculó la app Lupa para este video.
+Completá la lectura editorial: evaluá título y miniatura juntos, proponé 3 combinaciones título + concepto de miniatura con hipótesis distintas,
+reescribí los primeros 20-30 segundos, proponé capítulos y las dos primeras frases de la descripción, y armá un plan de prueba A/B.
+Separá hechos de hipótesis. Si te sirve la miniatura o la transcripción completa, pedímelas.
+
+${md}`;
+    await navigator.clipboard.writeText(text);
+    toast('Pedido copiado. Pegalo en un chat de Claude con la skill instalada.');
+  } catch (err) { toast('No se pudo copiar: ' + err.message, true); }
+}
+
+// ---------------------------------------------------------------- carga manual
+function manual() {
+  render(`<section class="card narrow"><h1>Carga manual</h1>
+  <p class="muted">Para cuando la descarga automática falla. Copiá los datos de la página del video; las cifras pueden ir como las muestra YouTube («134 mil», «1,4 M»).</p>
+  <form id="mform" class="form">
+    <label>Enlace del video<input name="url" placeholder="https://www.youtube.com/watch?v=…"></label>
+    <label>Título *<input name="title" required></label>
+    <div class="grid3f"><label>Canal<input name="channel"></label><label>Suscriptores<input name="subs" placeholder="134 mil"></label>
+    <label>Vistas<input name="views" placeholder="96.370"></label><label>Me gusta<input name="likes"></label>
+    <label>Comentarios<input name="comments"></label><label>Duración<input name="duration" placeholder="9:41"></label>
+    <label>Publicado<input name="published" placeholder="2026-03-08 o hace 8 meses"></label>
+    <label>Palabra clave<input name="keyword" placeholder="opcional"></label>
+    <label>Objetivo<select name="goal"><option value="ambos">Búsqueda y recomendados</option><option value="busqueda">Búsqueda</option><option value="sugeridos">Recomendados</option></select></label></div>
+    <label>Descripción<textarea name="description" rows="5"></textarea></label>
+    <label>Etiquetas (separadas por coma)<input name="tags"></label>
+    <label>Transcripción <small class="muted">(pegala tal cual desde «Mostrar transcripción»)</small><textarea name="transcript" rows="8"></textarea></label>
+    <label>Miniatura<input type="file" name="thumb" accept="image/*"></label>
+    <label>Competidores <small class="muted">(una línea por video: título | canal | vistas | duración | antigüedad | suscriptores | enlace)</small><textarea name="competitors" rows="5"></textarea></label>
+    <label>Búsqueda usada para los competidores<input name="query"></label>
+    <button>Analizar</button></form></section>`);
+  document.getElementById('mform').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target), body = Object.fromEntries([...f.entries()].filter(([k]) => k !== 'thumb'));
+    const file = f.get('thumb');
+    if (file && file.size) body.thumbnail = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(file); });
+    try { const res = await api('/api/manual', body); current = null; location.hash = '#/r/' + res.report; } catch (err) { toast(err.message, true); }
+  };
+}
+
+// ---------------------------------------------------------------- ideas
+function ideas() {
+  render(`<section class="card narrow"><h1>Ideas de palabras clave</h1>
+  <p class="muted">Frases que la gente escribe en la búsqueda de YouTube (autocompletado). No da volumen: cuantas más expansiones repiten una frase, más señal.</p>
+  <form id="kform" class="go"><input id="kq" required placeholder="Tema, p. ej. pan casero"><select id="kl"><option value="es">es</option><option value="en">en</option><option value="pt">pt</option></select>
+  <label class="check"><input id="kd" type="checkbox" checked> Exploración profunda</label><button>Buscar</button></form>
+  <div id="kres"></div></section>`);
+  document.getElementById('kform').onsubmit = async e => {
+    e.preventDefault();
+    const out = document.getElementById('kres');
+    out.innerHTML = '<p class="muted">Consultando… (la exploración profunda hace ~60 consultas)</p>';
+    try {
+      const rows = await api('/api/keywords', {query: document.getElementById('kq').value, lang: document.getElementById('kl').value, deep: document.getElementById('kd').checked});
+      const max = Math.max(1, ...rows.map(x => x.hits));
+      out.innerHTML = rows.length ? `<table class="list"><tr><th>Frase</th><th>Repeticiones</th></tr>${rows.map(x => `<tr><td>${esc(x.text)}</td><td><div class="bar small"><i class="good" data-w="${x.hits / max * 100}"></i></div> ${x.hits}</td></tr>`).join('')}</table>` : '<p>Sin sugerencias.</p>';
+      applyDynamic(out);
+    } catch (err) { out.innerHTML = `<p class="warn">${esc(err.message)}</p>`; }
+  };
+}
+
+// ---------------------------------------------------------------- ajustes
+async function settings() {
+  const s = await api('/api/status');
+  render(`<section class="card narrow"><h1>Ajustes</h1>
+  <h2>API key de YouTube Data <small class="muted">(opcional)</small></h2>
+  <p>Con una clave propia los datos llegan por la API oficial (más estable que yt-dlp) y la competencia incluye suscriptores. Creala en
+  <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noreferrer">Google Cloud</a> → habilitá YouTube Data API v3 → Credenciales → Crear clave de API.
+  Un análisis completo usa unas 110 unidades de la cuota diaria gratuita (10.000).</p>
+  <p>Estado: <b>${s.api_key ? 'configurada' + (s.api_key_source ? ' (' + esc(s.api_key_source) + ')' : '') : 'sin clave'}</b></p>
+  <form id="kset" class="go"><input id="key" type="password" autocomplete="off" placeholder="AIza…"><button>Guardar</button><button type="button" class="ghost" id="kdel">Quitar</button></form>
+  <p class="muted small">Se guarda en <code>analizador/data/config.json</code> en esta computadora, sin cifrar y con permisos solo para tu usuario. No la compartas ni la subas a GitHub.</p>
+  <h2>Componentes</h2><div class="chips">${chip(s.ytdlp, 'yt-dlp', 'pip3 install yt-dlp')}${chip(s.pillow, 'Pillow', 'pip3 install pillow')}<span class="chip ok">Python ${esc(s.python)}</span></div>
+  <p class="muted small">Si los videos dejan de descargarse, actualizá yt-dlp: <code>pip3 install -U yt-dlp</code>.</p></section>`);
+  document.getElementById('kset').onsubmit = async e => { e.preventDefault(); try { await api('/api/settings', {youtube_api_key: document.getElementById('key').value}); toast('Clave guardada.'); settings(); } catch (err) { toast(err.message, true); } };
+  document.getElementById('kdel').onclick = async () => { await api('/api/settings', {youtube_api_key: ''}); toast('Clave quitada.'); settings(); };
+}
+
+route();

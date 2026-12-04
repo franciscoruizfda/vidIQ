@@ -37,6 +37,8 @@ python3 scripts/manual_input.py --out analisis/ID --url "<url>" --title "..." --
 ```
 Luego sigue en el paso 5. Nunca pidas contraseñas ni tokens en el chat.
 
+**Atajo:** `python3 scripts/run_all.py "<url>" --out analisis/ID [--query "frase"]` ejecuta los pasos 1, 2, 3 y 5 de una vez y registra qué paso falló. Si el usuario prefiere una interfaz, la app local `analizador/` del repositorio (Lupa) hace lo mismo en el navegador.
+
 **1. Datos del video**
 ```bash
 python3 scripts/fetch_video.py "<url>" --out analisis/ID [--langs es,en] [--transcript archivo]
