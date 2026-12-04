@@ -1,0 +1,105 @@
+CANAL LAB — aplicación personal para Windows
+Versión inicial, 4 de diciembre de 2026
+
+INICIAR
+Abrí Iniciar.cmd. Requiere Python 3.11 o superior, con el lanzador «py».
+No necesita instalar bibliotecas de Python. Se abre en http://127.0.0.1:8765.
+Funciona únicamente en esta computadora. No se aloja ni publica en internet.
+Para cerrar, usá Ctrl+C en la ventana del programa. Para otro puerto:
+  py -3 app.py --port 8766
+
+PRIMERA CONEXIÓN A YOUTUBE
+1. En https://console.cloud.google.com/ creá un proyecto personal.
+2. Habilitá YouTube Data API v3 y YouTube Analytics API.
+3. Configurá el consentimiento OAuth. Si está en modo de prueba, agregá
+   tus cuentas como usuarios de prueba. Google puede exigir reconexiones
+   periódicas, especialmente con aplicaciones en ese modo.
+4. Creá un cliente OAuth «Aplicación de escritorio» y descargá su JSON.
+   No uses un cliente «Aplicación web» para este flujo.
+5. En Configuración de Canal Lab, importá ese JSON.
+6. Pulsá Conectar con Google y seleccioná el canal correcto. Repetí
+   el proceso para otros canales o cuentas de marca.
+Los permisos son youtube.readonly y yt-analytics.readonly. No se publican,
+editan ni eliminan videos. La cuenta propietaria debe autorizar el acceso;
+un rol delegado en YouTube Studio no garantiza acceso por estas APIs.
+
+QUÉ HACE LA SINCRONIZACIÓN
+Recorre todas las páginas de la lista de subidas y obtiene metadatos por
+lotes. En canales autorizados consulta métricas por video, además de
+países y fuentes de tráfico del canal. Se inicia automáticamente al
+conectar; podés repetirla manualmente. No se ejecuta con la app cerrada.
+Por defecto son 90 días calendario comunes, terminados 3 días antes de
+la fecha UTC actual para reducir datos incompletos por procesamiento.
+En Biblioteca podés elegir 28, 90 o 365 días. No son «los primeros N días»
+de cada video. No se comparan automáticamente como si tuvieran igual edad.
+YouTube puede retrasar, omitir o restringir informes; vacío no significa cero.
+La retención se consulta por video al pulsar Consultar retención.
+La biblioteca muestra países y fuentes de tráfico del canal. Exportar historial
+para la skill descarga todos los metadatos y métricas guardadas del canal en
+JSON, sin credenciales. Podés usar ese archivo con tu skill para un análisis
+manual sin configurar Gemini en esta aplicación.
+No se importan todavía impresiones/CTR de Reporting ni exportaciones de Studio.
+
+REFERENCIAS PÚBLICAS
+Agregá @handles o enlaces /channel/UC… en Canales. Se necesita un canal
+conectado o una API key de YouTube Data API. No se accede a Analytics ajenos.
+La biblioteca refleja el catálogo disponible; videos eliminados, restricciones
+y otros límites de Google pueden impedir recuperar parte del historial.
+No interpreta un catálogo accesible como una copia íntegra de la cuenta.
+
+ANÁLISIS AUDIOVISUAL OPCIONAL
+1. Creá una API key en https://aistudio.google.com/apikey.
+2. Guardala en Configuración. Consultá los modelos de tu cuenta y elegí
+   uno que admita video y generateContent. No se fija un nombre de modelo
+   que podría quedar obsoleto. Guardá el nombre completo models/…
+3. Revisá condiciones de datos, disponibilidad y tarifas de tu cuenta.
+4. En Antes de publicar cargá un video de hasta 2 GB, una miniatura opcional
+   de hasta 20 MB y el objetivo. Elegí el canal que querés usar como referencia.
+5. Pulsá Evaluar este video y autorizá el envío a Gemini en el diálogo.
+La carga inicial queda en tu computadora. Solo el análisis autorizado envía
+material a Google y puede generar cargos. No se ejecuta una revisión de IA
+de todo el canal automáticamente ni se reintentan consultas de pago fallidas.
+Los modelos procesan video con sus propios límites y muestreo; no se garantiza
+inspección de cada fotograma. La aplicación identifica la cobertura declarada.
+Los enlaces de videos públicos pueden analizarse sin subir el archivo original.
+Para videos privados o no listados, cargá el original. La revisión por enlace
+no incluye la miniatura como archivo visual separado.
+
+CONTEXTO Y PRONÓSTICOS
+La sincronización recorre el catálogo completo accesible. El informe de IA
+incluye hasta 60 videos de referencia: recientes y distribuidos por fecha,
+no solo éxitos. Para un montaje filtra por duración aproximada cuando existe.
+La duración no clasifica con certeza Shorts ni formatos. El informe identifica
+el tamaño de la muestra. Analizar patrones del canal estudia metadatos y datos,
+no significa ver el contenido audiovisual de todos sus videos.
+Los informes son evaluaciones editoriales e hipótesis. No hay un modelo
+predictivo entrenado, una probabilidad calibrada ni una garantía de vistas.
+
+DATOS Y CREDENCIALES
+La carpeta data junto al programa contiene SQLite, credenciales cifradas con
+DPAPI de Windows y los archivos cargados. Tokens y API keys no se envían al
+navegador ni se imprimen en los registros. Las credenciales solo se pueden
+abrir con el mismo usuario de Windows; los videos e informes no están cifrados.
+Desconectar elimina el token local y conserva el historial. Para revocar el
+permiso de Google usá https://myaccount.google.com/connections.
+Los archivos enviados a Gemini se intentan borrar al terminar. Si el proveedor
+no confirma el borrado puede quedar una copia remota; revisá tu proyecto Gemini.
+Si se corta el programa durante un envío, tampoco se garantiza esa limpieza.
+Las tareas se detienen al cerrar la app; no se reanudan solas. No cierres la
+ventana durante cargas o análisis. «Detener» se aplica entre operaciones:
+una consulta de IA ya enviada puede completarse y facturarse.
+No compartas la carpeta data ni la incluyas en un paquete de distribución.
+
+PRUEBAS
+  py -3 -m unittest discover -s tests -v
+Las pruebas usan archivos temporales y respuestas simuladas, sin consultar
+cuentas reales ni realizar análisis de pago. La conexión real y el análisis
+real requieren tus propias credenciales y esa verificación sigue pendiente.
+
+DOCUMENTACIÓN DE LAS INTEGRACIONES
+https://developers.google.com/youtube/analytics/channel_reports
+https://developers.google.com/youtube/v3/docs/channels/list
+https://developers.google.com/identity/protocols/oauth2/native-app
+https://ai.google.dev/gemini-api/docs/video-understanding
+https://ai.google.dev/api/files
+https://ai.google.dev/api/generate-content
