@@ -8,6 +8,16 @@ Estudio personal para explorar canales de YouTube y preparar videos largos.
 - Windows: descargar `docs/canal-lab-windows.zip`, extraer y abrir `Iniciar.cmd`.
 - Código de la aplicación local: `app/`. Requiere Python 3.11 o posterior.
 
+## Skill de análisis de videos
+
+`skill/youtube-video-strategist/` contiene la skill para Claude que analiza a fondo videos públicos de YouTube: título, miniatura (métricas y vistas previas a tamaño móvil), descripción, capítulos, etiquetas, SEO y palabras clave, gancho y estructura desde la transcripción, engagement relativo, outliers del canal y competencia en la búsqueda. Entrega recomendaciones priorizadas, variantes de título y miniatura, apertura reescrita y un plan de prueba. Instrucciones en `skill/youtube-video-strategist/README.md`. El ZIP para instalarla se publica en `docs/youtube-video-strategist.zip`; regeneralo después de cambiar la skill:
+
+```bash
+cd skill && rm -f ../docs/youtube-video-strategist.zip && zip -qr -X ../docs/youtube-video-strategist.zip youtube-video-strategist -x '*/tests/*' -x '*__pycache__*'
+```
+
+Pruebas de la skill: `cd skill/youtube-video-strategist && python3 -m unittest discover -s tests -v`.
+
 ## Qué incluye la web
 
 GitHub Pages publica únicamente `docs/`. Permite abrir un historial JSON exportado por la aplicación, explorar sus métricas y curvas guardadas, reproducir un video local, capturar fotogramas y preparar un pedido para la skill. Los archivos se procesan en el navegador y no se suben a GitHub. El historial permanece en memoria hasta cerrar o recargar.
