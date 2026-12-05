@@ -25,7 +25,8 @@ CURIOSITY = ['secreto', 'nadie', 'verdad', 'realmente', 'en realidad', 'por qué
 EMOTION = ['mejor', 'peor', 'brutal', 'épico', 'increíble', 'locura', 'loco', 'impactante', 'fácil', 'rápido',
            'gratis', 'definitivo', 'perfecto', 'imposible', 'extremo', 'enorme', 'gigante', 'terrible', 'genial',
            'best', 'worst', 'insane', 'crazy', 'epic', 'easy', 'fast', 'free', 'ultimate', 'perfect',
-           'impossible', 'extreme', 'huge', 'terrible', 'amazing']
+           'impossible', 'extreme', 'huge', 'terrible', 'amazing', 'récord', 'record', 'récord mundial',
+           'world record', 'primero', 'primera vez', 'first', 'nunca visto', 'más raro', 'rarest']
 CLICKBAIT_RISK = ['no vas a creer', 'te sorprenderá', 'impactante', 'urgente', 'última hora', 'shock',
                   'you won\'t believe', 'shocking', 'gone wrong', 'not clickbait', 'no clickbait']
 INTRO_FLUFF = ['hola a todos', 'hola chicos', 'hola gente', 'qué tal', 'bienvenidos', 'bienvenidas',
@@ -56,8 +57,9 @@ FILLERS = ['eh', 'em', 'este', 'o sea', 'bueno', 'digamos', 'tipo', 'como que', 
            'la verdad', 'um', 'uh', 'like', 'you know', 'basically', 'literally', 'i mean', 'kind of', 'sort of']
 SECOND_PERSON = ['tú', 'tu', 'te', 'tus', 'vos', 'usted', 'ustedes', 'tienes', 'tenés', 'puedes', 'podés',
                  'you', 'your', "you're"]
-FIRST_PERSON = ['yo', 'mi', 'me', 'mis', 'probé', 'hice', 'intenté', 'gasté', 'compré', 'viví', 'i', 'my', "i'm",
-                'i tried', 'i spent', 'i bought']
+FIRST_PERSON = ['yo', 'mi', 'me', 'mis', 'probé', 'hice', 'intenté', 'gasté', 'compré', 'viví', 'abrí', 'conseguí',
+                'gané', 'perdí', 'rompí', 'jugué', 'encontré', 'descubrí', 'logré', 'construí', 'sobreviví', 'pasé',
+                'i', 'my', "i'm", 'i tried', 'i spent', 'i bought']
 YEAR = re.compile(r'\b(19|20)\d{2}\b')
 NUMBER = re.compile(r'\b\d+[\d.,]*\s*(%|k|m|mil|usd|€|\$)?', re.I)
 MONEY = re.compile(r'(\$|€|usd|dólares|pesos|euros)\s*\d|\d+\s*(\$|€|usd|dólares|pesos|euros)', re.I)

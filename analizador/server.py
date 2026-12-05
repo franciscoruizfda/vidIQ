@@ -29,13 +29,16 @@ SCRIPTS = ROOT.parent / 'skill' / 'youtube-video-strategist' / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 import analyze_thumbnail  # noqa: E402
 import analyze_video  # noqa: E402
+import evidence  # noqa: E402
 import keyword_suggestions  # noqa: E402
 import manual_input  # noqa: E402
 import run_all  # noqa: E402
 import ytlib  # noqa: E402
+from google_account import Google, GoogleError  # noqa: E402
 
 FILES = {'thumbnail.jpg', 'thumb_mobile.png', 'thumb_small.png', 'thumb_gray.png', 'comparison_grid.png',
-         'report.md', 'analysis.json', 'transcript.json', 'video.json', 'channel.json', 'competitors.json'}
+         'report.md', 'analysis.json', 'transcript.json', 'video.json', 'channel.json', 'competitors.json',
+         'variants.json', 'niche.json', 'owner.json'}
 RID = re.compile(r'^[\w-]{11}-\d{8}-\d{6}$')
 
 
@@ -56,6 +59,22 @@ class Lupa:
         key = self.config().get('youtube_api_key')
         if key and not os.environ.get('YOUTUBE_API_KEY'):
             os.environ['YOUTUBE_API_KEY'] = key
+        self.google = Google(self.data, self.config, self.save_config)
+        self.sync_auth()
+
+    def sync_auth(self):
+        # con un canal conectado, la Data API funciona con el token de Google aunque no haya API key
+        def provider():
+            try:
+                return self.google.auth_header()
+            except GoogleError as exc:
+                raise ytlib.FetchError(str(exc)) from None
+        ytlib.AUTH_PROVIDER = provider if self.google.channels() else None
+
+    def google_status(self):
+        active = self.google.active()
+        return {'client': self.google.has_client(), 'active': active['id'] if active else None,
+                'channels': self.google.channels()}
 
     # ------------------------------------------------------------ configuración
     def config(self):
@@ -75,7 +94,8 @@ class Lupa:
         return {'api_key': bool(ytlib.api_key()), 'ytdlp': bool(ytlib.ytdlp_available()),
                 'pillow': analyze_thumbnail.available(), 'python': sys.version.split()[0],
                 'api_key_source': 'variable de entorno' if os.environ.get('YOUTUBE_API_KEY') and
-                not self.config().get('youtube_api_key') else ('configuración' if self.config().get('youtube_api_key') else None)}
+                not self.config().get('youtube_api_key') else ('configuración' if self.config().get('youtube_api_key') else None),
+                'google': self.google_status()}
 
     def set_key(self, key):
         key = (key or '').strip()
@@ -131,6 +151,8 @@ class Lupa:
         res['files'] = sorted(f for f in FILES if (path / f).exists())
         res['competitor_thumbs'] = sorted(p.name for p in (path / 'competitor_thumbs').glob('*.jpg')) \
             if (path / 'competitor_thumbs').is_dir() else []
+        res['example_thumbs'] = sorted(p.stem for p in (path / 'examples').glob('*.jpg')) \
+            if (path / 'examples').is_dir() else []
         res['id'] = rid
         return res
 
@@ -140,6 +162,7 @@ class Lupa:
     def reanalyze(self, rid, keyword, goal):
         path = self.folder(rid)
         res = analyze_video.build(str(path), keyword or None, goal)
+        evidence.fetch_thumbs(str(path), res.get('example_ids') or [])
         old = path / 'analysis.json'
         if old.exists():
             res['steps'] = json.loads(old.read_text(encoding='utf-8')).get('steps', [])
@@ -179,7 +202,10 @@ class Lupa:
                                          channel=bool(body.get('channel', True)),
                                          competitors=bool(body.get('competitors', True)),
                                          limit=int(body.get('limit') or 20), region=body.get('region') or None,
-                                         lang=body.get('lang') or None, progress=progress)
+                                         lang=body.get('lang') or None, progress=progress,
+                                         variants=bool(body.get('variants', True)),
+                                         examples=bool(body.get('examples', True)),
+                                         private=self.google.owner_data if self.google.channels() else None)
                 except Exception as exc:  # nunca dejar el trabajo colgado
                     res = None
                     progress('error', 'error', f'{type(exc).__name__}: {exc}')
@@ -253,7 +279,7 @@ def make_handler(app, port):
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Referrer-Policy', 'no-referrer')
-            self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; "
+            self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://i.ytimg.com https://yt3.ggpht.com; "
                              "style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'")
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
@@ -295,14 +321,33 @@ def make_handler(app, port):
                         if not job:
                             raise AppError('Trabajo no encontrado.')
                         return self.send(dict(job, steps=[dict(s) for s in job['steps']]))
-                m = re.fullmatch(r'/files/([\w-]+)/(?:(competitor_thumbs)/)?([\w.-]+)', path)
+                if path == '/oauth/callback':
+                    try:
+                        res = app.google.complete(q)
+                        app.sync_auth()
+                        dest = '/#/canales/ok' + ('-sin-analytics' if res['missing_scopes'] else '')
+                    except GoogleError as exc:
+                        dest = '/#/canales/error/' + urllib.parse.quote(str(exc)[:300])
+                    self.send_response(302)
+                    self.send_header('Location', dest)
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return
+                if path == '/api/google/videos':
+                    try:
+                        return self.send(app.google.videos((q.get('channel') or [''])[0], (q.get('page') or [None])[0]))
+                    except GoogleError as exc:
+                        raise AppError(str(exc)) from None
+                m = re.fullmatch(r'/files/([\w-]+)/(?:(competitor_thumbs|variants|examples)/)?([\w.-]+)', path)
                 if m:
                     folder = app.folder(m.group(1))
                     name = m.group(3)
+                    patterns = {'competitor_thumbs': r'\d{2}_[\w-]{11}\.jpg', 'variants': r'thumb_\d\.jpg',
+                                'examples': r'[\w-]{11}\.jpg'}
                     if m.group(2):
-                        if not re.fullmatch(r'\d{2}_[\w-]{11}\.jpg', name):
+                        if not re.fullmatch(patterns[m.group(2)], name):
                             raise AppError('Archivo no válido.')
-                        f = folder / 'competitor_thumbs' / name
+                        f = folder / m.group(2) / name
                     else:
                         if name not in FILES:
                             raise AppError('Archivo no válido.')
@@ -336,6 +381,23 @@ def make_handler(app, port):
                 if path == '/api/settings':
                     app.set_key(data.get('youtube_api_key'))
                     return self.send(app.status())
+                if path.startswith('/api/google/'):
+                    try:
+                        action = path.rsplit('/', 1)[-1]
+                        if action == 'client':
+                            app.google.configure(data.get('document'))
+                        elif action == 'connect':
+                            return self.send({'url': app.google.authorize_url('http://' + self.headers.get('Host'))})
+                        elif action == 'disconnect':
+                            app.google.disconnect(data.get('id') or '')
+                            app.sync_auth()
+                        elif action == 'active':
+                            app.google.set_active(data.get('id') or '')
+                        else:
+                            return self.send({'error': 'No encontrado'}, 404)
+                        return self.send(app.google_status())
+                    except GoogleError as exc:
+                        raise AppError(str(exc)) from None
                 if path == '/api/keywords':
                     q = (data.get('query') or '').strip()
                     if not q:

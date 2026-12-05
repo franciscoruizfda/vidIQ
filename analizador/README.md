@@ -25,12 +25,25 @@ Para cerrar: Ctrl+C en la ventana de la Terminal. Otro puerto: `python3 server.p
 - **Ideas de palabras clave**: autocompletado de YouTube expandido.
 - **Copiar pedido para Claude**: copia el informe con las instrucciones para que Claude (con la skill) escriba
   variantes de título, conceptos de miniatura y la apertura reescrita.
-- **Ajustes**: API key de YouTube Data (opcional, más estable que yt-dlp).
+- **Prueba A/B/C**: si el video tiene una prueba de títulos o miniaturas activa («Probar y comparar»), Lupa la
+  detecta buscándolo 12 veces como espectadores anónimos distintos, muestra cada variante y la compara con videos
+  del tema. Quién gana solo se ve en YouTube Studio (YouTube decide por tiempo de reproducción).
+- **Ejemplos del tema**: cada consejo comparable (mayúsculas, largo, palabra clave, miniatura…) viene con videos
+  reales del mismo tema que lo hacen y funcionan, y con la comparación de rendimiento entre los que siguen la regla
+  y los que no. Si en tu nicho la regla no se cumple, Lupa lo dice y baja la prioridad.
+- **Mis canales** (cuenta de Google, solo lectura): ves tus videos, incluidos privados y no listados, y al analizar
+  uno de tus videos se suman tus datos de YouTube Analytics: % visto frente a tus otros videos, curva de retención
+  con lo que se dice en cada caída, fuentes de tráfico. Requiere crear una vez un cliente OAuth gratis en Google
+  Cloud (los pasos están en Ajustes). Aparecen tu canal y las cuentas de marca que administrás; un permiso de
+  editor dado desde YouTube Studio no da acceso por la API.
+- **Ajustes**: API key de YouTube Data (opcional) y cliente OAuth de Google.
 
 ## Datos y privacidad
 
 Los análisis se guardan en `analizador/data/` (excluida de Git). La API key, si la cargás, queda en
-`data/config.json` sin cifrar y con permisos solo para tu usuario. El servidor solo escucha en 127.0.0.1,
+`data/config.json` sin cifrar y con permisos solo para tu usuario. Los tokens de Google van en `data/secure.json`,
+cifrados con DPAPI en Windows (solo tu usuario de Windows puede abrirlos). Para revocar el acceso:
+https://myaccount.google.com/connections. El servidor solo escucha en 127.0.0.1,
 rechaza pedidos de otros sitios y no tiene usuarios ni contraseñas.
 
 Los puntajes son una rúbrica editorial, no una predicción de vistas. Con datos públicos no hay CTR,

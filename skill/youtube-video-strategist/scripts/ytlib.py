@@ -52,12 +52,134 @@ def api_key():
     return os.environ.get('YOUTUBE_API_KEY', '').strip() or None
 
 
+# Una app que tiene sesión de Google iniciada puede registrar aquí una función que
+# devuelva el encabezado Authorization: la Data API funciona igual con OAuth que con clave.
+AUTH_PROVIDER = None
+
+
+def api_ready():
+    return bool(api_key() or AUTH_PROVIDER)
+
+
 def api(endpoint, **params):
     key = api_key()
-    if not key:
+    headers = {'User-Agent': UA}
+    if key:
+        params['key'] = key
+    elif AUTH_PROVIDER:
+        headers['Authorization'] = AUTH_PROVIDER()
+    else:
         raise FetchError('Falta YOUTUBE_API_KEY')
-    params['key'] = key
-    return http_json(API + endpoint + '?' + urllib.parse.urlencode(params))
+    url = API + endpoint + '?' + urllib.parse.urlencode(params)
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as resp:
+            return json.loads(resp.read().decode('utf-8', 'replace'))
+    except urllib.error.HTTPError as exc:
+        raise FetchError(f'HTTP {exc.code} en la API de YouTube') from None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise FetchError(f'Sin conexión con la API de YouTube: {exc}') from None
+
+
+# ---------------------------------------------------------------- InnerTube (la API interna de la web)
+# Se usa como un visitante anónimo más: búsqueda pública. Cada consulta es una visita
+# nueva, sin cookies, por eso sirve para ver qué variante de una prueba A/B le toca a cada uno.
+
+BROWSER_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
+              'Chrome/131.0 Safari/537.36')
+WEB_CLIENT = {'clientName': 'WEB', 'clientVersion': '2.20241201.00.00'}
+
+
+def innertube(endpoint, payload, hl='es', gl=None, timeout=30):
+    client = dict(WEB_CLIENT, hl=hl or 'es')
+    if gl:
+        client['gl'] = gl.upper()
+    body = json.dumps(dict(payload, context={'client': client})).encode()
+    req = urllib.request.Request(f'https://www.youtube.com/youtubei/v1/{endpoint}?prettyPrint=false', data=body,
+                                 headers={'User-Agent': BROWSER_UA, 'Content-Type': 'application/json',
+                                          'Accept-Language': f'{hl or "es"},en;q=0.5'})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode('utf-8', 'replace'))
+    except urllib.error.HTTPError as exc:
+        raise FetchError(f'HTTP {exc.code} en youtube.com') from None
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        raise FetchError(f'Sin conexión con youtube.com: {exc}') from None
+
+
+def _walk(obj, key):
+    if isinstance(obj, dict):
+        if key in obj:
+            yield obj[key]
+        for v in obj.values():
+            yield from _walk(v, key)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _walk(v, key)
+
+
+def _text(node):
+    if not node:
+        return ''
+    if 'simpleText' in node:
+        return node['simpleText']
+    return ''.join(r.get('text', '') for r in node.get('runs', []))
+
+
+UNITS = {'second': 1 / 86400, 'segundo': 1 / 86400, 'minute': 1 / 1440, 'minuto': 1 / 1440, 'hour': 1 / 24,
+         'hora': 1 / 24, 'day': 1, 'día': 1, 'dia': 1, 'week': 7, 'semana': 7, 'month': 30.4, 'mes': 30.4,
+         'year': 365, 'año': 365, 'ano': 365}
+
+
+def relative_days(text):
+    """«hace 3 meses», «2 years ago», «Transmitido hace 5 días» → días aproximados."""
+    m = re.search(r'(\d+)\s*(second|segundo|minute|minuto|hour|hora|day|d[ií]a|week|semana|month|mes|year|a[ñn]o)',
+                  (text or '').lower())
+    return int(m.group(1)) * UNITS[m.group(2)] if m else None
+
+
+def count_text(text):
+    """«1.234.567 vistas», «1,234,567 views», «Sin vistas» → entero. Ignora formatos compactos."""
+    text = (text or '').strip()
+    if not text:
+        return None
+    if re.match(r'(sin|no)\s', text, re.I):
+        return 0
+    m = re.match(r'([\d.,\s ]+)', text)
+    if not m:
+        return None
+    digits = re.sub(r'\D', '', m.group(1))
+    return int(digits) if digits else None
+
+
+def from_renderer(r):
+    vid = r.get('videoId')
+    item = blank(vid)
+    owner = (r.get('ownerText') or r.get('longBylineText') or {}).get('runs') or [{}]
+    thumbs = (r.get('thumbnail') or {}).get('thumbnails') or []
+    days = relative_days(_text(r.get('publishedTimeText')))
+    item.update(title=_text(r.get('title')), channel_title=owner[0].get('text'),
+                channel_id=(owner[0].get('navigationEndpoint') or {}).get('browseEndpoint', {}).get('browseId'),
+                views=count_text(_text(r.get('viewCountText'))),
+                duration_s=parse_ts(_text(r.get('lengthText'))) if re.fullmatch(r'[\d:]+', _text(r.get('lengthText'))) else None,
+                published_at=(now_utc() - dt.timedelta(days=days)).isoformat(timespec='seconds') if days is not None else None,
+                thumbnail_url=thumbs[-1]['url'] if thumbs else f'https://i.ytimg.com/vi/{vid}/hqdefault.jpg',
+                source='youtube.com (búsqueda pública)')
+    item['published_approx'] = _text(r.get('publishedTimeText')) or None
+    return item
+
+
+def innertube_search(query, hl='es', gl=None, only_videos=True):
+    """Primera página de resultados de búsqueda (≈20 videos) como los ve un visitante anónimo."""
+    payload = {'query': query}
+    if only_videos:
+        payload['params'] = 'EgIQAQ%3D%3D'  # filtro «Videos»
+    data = innertube('search', payload, hl, gl)
+    out, seen = [], set()
+    for r in _walk(data, 'videoRenderer'):
+        if r.get('videoId') and r['videoId'] not in seen:
+            seen.add(r['videoId'])
+            out.append(from_renderer(r))
+    return out, data
 
 
 # ---------------------------------------------------------------- identificadores
@@ -259,7 +381,7 @@ def fetch_video(text):
     vid = video_id(text)
     errors = []
     item = None
-    if api_key():
+    if api_ready():
         try:
             data = api('videos', part='snippet,contentDetails,statistics,status,topicDetails', id=vid)
             if not data.get('items'):
@@ -329,8 +451,12 @@ def pick_track(tracks, langs):
         available = tracks.get(kind) or {}
         order = [l for l in langs if l in available]
         order += [l for l in available if any(l.startswith(p + '-') for p in langs) and l not in order]
-        if kind == 'auto':  # el original autogenerado suele terminar en -orig
-            order = [l for l in available if l.endswith('-orig')] + order
+        if kind == 'auto':
+            # el original autogenerado termina en -orig; con doblaje automático hay varios
+            # (ar-orig, en-orig, es-orig…): primero el del idioma pedido, después cualquiera
+            origs = [l for l in available if l.endswith('-orig')]
+            mine = [f'{p}-orig' for p in langs if f'{p}-orig' in available]
+            order = mine + [l for l in order if l not in mine] + ([] if mine or order else origs)
         for lang in order:
             formats = {f.get('ext'): f.get('url') for f in available[lang]}
             for ext in ('json3', 'vtt', 'srv1', 'ttml'):
@@ -464,7 +590,7 @@ def api_videos(ids):
 
 def fetch_channel_videos(ref, limit=50, include_shorts=False):
     kind, value = channel_ref(ref)
-    if api_key():
+    if api_ready():
         params = {'part': 'snippet,contentDetails,statistics'}
         if kind == 'id':
             params['id'] = value
@@ -512,7 +638,7 @@ def fetch_channel_videos(ref, limit=50, include_shorts=False):
 
 
 def search_videos(query, limit=20, region=None, lang=None, order='relevance'):
-    if api_key():
+    if api_ready():
         params = {'part': 'snippet', 'type': 'video', 'q': query, 'maxResults': min(limit, 50), 'order': order}
         if region:
             params['regionCode'] = region
@@ -532,6 +658,12 @@ def search_videos(query, limit=20, region=None, lang=None, order='relevance'):
         for v in videos:
             v['channel_subscribers'] = subs.get(v['channel_id'])
         return videos
+    try:  # la búsqueda web trae antigüedad aproximada; la lista plana de yt-dlp no
+        videos, _ = innertube_search(query, lang or 'es', region)
+        if videos:
+            return videos[:limit]
+    except FetchError:
+        pass
     info = ytdlp_info(f'ytsearch{limit}:{query}', flat=True)
     return [flat_entry(e) for e in info.get('entries') or [] if e.get('id')]
 

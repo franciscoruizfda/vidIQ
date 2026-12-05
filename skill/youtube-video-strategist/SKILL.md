@@ -37,7 +37,7 @@ python3 scripts/manual_input.py --out analisis/ID --url "<url>" --title "..." --
 ```
 Luego sigue en el paso 5. Nunca pidas contraseñas ni tokens en el chat.
 
-**Atajo:** `python3 scripts/run_all.py "<url>" --out analisis/ID [--query "frase"]` ejecuta los pasos 1, 2, 3 y 5 de una vez y registra qué paso falló. Si el usuario prefiere una interfaz, la app local `analizador/` del repositorio (Lupa) hace lo mismo en el navegador.
+**Atajo:** `python3 scripts/run_all.py "<url>" --out analisis/ID [--query "frase"]` ejecuta los pasos 1, 2, 3 y 5 de una vez y registra qué paso falló. También detecta una prueba A/B/C activa de títulos/miniaturas (`ab_test.py`: variants.json y variants/thumb_N.jpg; quién gana no es público) y arma el nicho para los ejemplos (`evidence.py`: niche.json). En analysis.json, cada recomendación con regla comparable trae `proof` (veredicto apoya/contradice/neutral, resumen y videos de ejemplo): citá esos ejemplos al justificar un consejo y, si el nicho contradice la regla, decilo. Si el usuario prefiere una interfaz, la app local `analizador/` del repositorio (Lupa) hace lo mismo en el navegador.
 
 **1. Datos del video**
 ```bash

@@ -79,5 +79,65 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.req('/api/settings', {'youtube_api_key': 'corta'})[0], 400)
 
 
+    def test_google_client_and_connect(self):
+        st = json.loads(self.req('/api/status')[1])
+        self.assertEqual(st['google'], {'client': False, 'active': None, 'channels': []})
+        self.assertEqual(self.req('/api/google/connect', {})[0], 400)  # sin cliente todavía
+        self.assertEqual(self.req('/api/google/client', {'document': '{"web": {"client_id": "x"}}'})[0], 400)
+        doc = {'installed': {'client_id': '123-abc.apps.googleusercontent.com', 'client_secret': 'GOCSPX-test'}}
+        code, body = self.req('/api/google/client', {'document': json.dumps(doc)})
+        self.assertEqual(code, 200, body)
+        self.assertTrue(json.loads(body)['client'])
+        # el secreto no queda en texto plano ni se devuelve al navegador
+        with open(os.path.join(self.dir, 'secure.json'), encoding='utf-8') as fh:
+            raw = fh.read()
+        self.assertNotIn('GOCSPX-test', raw)
+        self.assertNotIn('GOCSPX-test', self.req('/api/status')[1].decode())
+        url = json.loads(self.req('/api/google/connect', {})[1])['url']
+        self.assertTrue(url.startswith('https://accounts.google.com/o/oauth2/v2/auth?'))
+        self.assertIn('code_challenge_method=S256', url)
+        self.assertIn('redirect_uri=http%3A%2F%2F127.0.0.1%3A', url)
+        # un callback con un state desconocido no conecta nada
+        r = urllib.request.Request(self.base + '/oauth/callback?state=falso&code=x')
+        opener = urllib.request.build_opener(NoRedirect)
+        try:
+            opener.open(r)
+        except urllib.error.HTTPError as exc:
+            self.assertEqual(exc.code, 302)
+            self.assertIn('/#/canales/error/', exc.headers['Location'])
+        self.assertEqual(self.req('/files/dQw4w9WgXcQ-20260101-000000/variants/../x.jpg')[0], 404)
+
+    def test_owner_data_mapping(self):
+        from google_account import Google
+        cfg = {'google_channels': [{'id': 'UC' + 'a' * 22, 'title': 'Mi canal', 'uploads': 'UU'}]}
+        g = Google(self.dir, lambda: cfg, lambda c: None)
+        calls = []
+
+        def fake(cid, start, end, metrics, dimensions=None, video=None, **extra):
+            calls.append(metrics)
+            if metrics.startswith('views,estimated') and not dimensions:
+                return {'columnHeaders': [{'name': 'views'}, {'name': 'averageViewPercentage'}], 'rows': [[100, 41.5]]}
+            if dimensions == 'elapsedVideoTimeRatio':
+                return {'columnHeaders': [{'name': 'elapsedVideoTimeRatio'}, {'name': 'audienceWatchRatio'},
+                                          {'name': 'relativeRetentionPerformance'}],
+                        'rows': [[i / 10, 1 - i / 15, 0.5] for i in range(1, 11)]}
+            if dimensions == 'video':
+                return {'columnHeaders': [{'name': 'video'}, {'name': 'views'}, {'name': 'averageViewPercentage'},
+                                          {'name': 'averageViewDuration'}], 'rows': [['other1', 50, 30.0, 100], ['other2', 40, 50.0, 120]]}
+            raise server.GoogleError('Google respondió 400 (consulta no admitida)')
+        g.analytics = fake
+        out = g.owner_data({'id': 'dQw4w9WgXcQ', 'channel_id': 'UC' + 'a' * 22, 'published_at': '2026-11-01T00:00:00Z'})
+        self.assertEqual(out['totals']['averageViewPercentage'], 41.5)
+        self.assertEqual(out['baseline']['averageViewPercentage'], 40.0)
+        self.assertEqual(len(out['retention']), 10)
+        self.assertTrue(out['errors'])  # impresiones no disponibles: se anota y sigue
+        self.assertIsNone(g.owner_data({'id': 'x', 'channel_id': 'UCotro'}))
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 if __name__ == '__main__':
     unittest.main()
