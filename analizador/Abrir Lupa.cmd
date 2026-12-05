@@ -18,6 +18,11 @@ if not defined PY (
   pause
   exit /b 1
 )
-%PY% -c "import yt_dlp, PIL" 2>nul || %PY% -m pip install --user --upgrade yt-dlp pillow
-%PY% server.py %*
-if errorlevel 1 pause
+rem Todo en un bloque: cmd lo lee completo antes de que la actualizacion cambie este archivo.
+(
+  %PY% update.py
+  %PY% -c "import yt_dlp, PIL" 2>nul || %PY% -m pip install --user --upgrade yt-dlp pillow
+  %PY% server.py %*
+  if errorlevel 1 pause
+  exit /b
+)

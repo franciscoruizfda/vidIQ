@@ -18,6 +18,13 @@ Corre en tu computadora (macOS, Windows o Linux) y se abre en `http://127.0.0.1:
 
 Para cerrar: Ctrl+C en la ventana de la Terminal. Otro puerto: `python3 server.py --port 8780`.
 
+### Actualizaciones automáticas
+
+Si la carpeta es una copia de git (`git clone`), cada vez que abrís Lupa con «Abrir Lupa» se buscan
+actualizaciones y se instalan solas (`update.py`, solo `git pull --ff-only`). Si modificaste archivos de la
+carpeta no se actualiza, para no pisarlos. Tus datos (`analizador/data/`) no se tocan. Sin internet abre la
+versión que ya tenés. Para desactivarlo, definí `LUPA_NO_UPDATE=1`.
+
 ## Qué podés hacer
 
 La pantalla de inicio tiene tres modos: **Un video**, **Un canal** y **Palabras clave**. Los informes se leen como
