@@ -17,6 +17,7 @@ import manual_input  # noqa: E402
 import fetch_channel  # noqa: E402
 import ytlib  # noqa: E402
 import evidence  # noqa: E402
+import compare_variants  # noqa: E402
 
 NOW = dt.datetime.now(dt.timezone.utc)
 
@@ -273,6 +274,29 @@ class SkillTest(unittest.TestCase):
         self.assertEqual(vids[0]['views'], 11)
         self.assertEqual(len(vids[0]['chapters']), 3)
         self.assertEqual(vids[0]['source'], 'yt-dlp (detalle)')
+
+    def test_compare_variants(self):
+        self.write('video.json', video(title='ESTO ES PAN CASERO SIN AMASAR INCREÍBLE'))
+        titles = [('Pan casero sin amasar en 5 minutos', 400000), ('Mi pan sin amasar favorito', 250000),
+                  ('Pan casero crujiente en olla', 180000), ('Pan sin amasar en 10 pasos', 150000),
+                  ('PAN CASERO SIN AMASAR FACIL', 9000), ('EL MEJOR PAN DEL MUNDO', 6000), ('PAN RAPIDO SIN AMASAR', 4000)]
+        comp = [dict(ytlib.blank(f'comp{i:07d}'), title=t, views=v, published_at=iso(100), duration_s=600,
+                     channel_subscribers=50000, rank=i + 1) for i, (t, v) in enumerate(titles)]
+        self.write('competitors.json', {'query': 'pan casero sin amasar', 'videos': comp})
+        with self.assertRaises(ValueError):
+            compare_variants.compare(self.dir, [{'title': 'x'}])
+        res = compare_variants.compare(self.dir, [{'title': ''}, {'title': 'Pan casero sin amasar en 3 pasos'}],
+                                       keyword='pan casero sin amasar')
+        A, B = res['variants']
+        self.assertEqual(A['title'], 'ESTO ES PAN CASERO SIN AMASAR INCREÍBLE')
+        self.assertTrue(A['title_is_original'])
+        self.assertEqual(res['best'], 'B')
+        self.assertTrue(any(f['trait'] == 'caps' and f['follows'] for f in B['fit']))
+        self.assertTrue(any(f['trait'] == 'caps' and not f['follows'] for f in A['fit']))
+        self.assertTrue(os.path.exists(os.path.join(self.dir, 'variantes', 'variants.json')))
+        self.assertIn('## B:', compare_variants.render(res))
+        same = compare_variants.compare(self.dir, [{'title': 'Pan casero sin amasar'}, {'title': 'Pan casero sin amasar!'}])
+        self.assertTrue(same['notes'])
 
 
 if __name__ == '__main__':

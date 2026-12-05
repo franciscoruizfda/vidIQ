@@ -24,6 +24,9 @@ Para cerrar: Ctrl+C en la ventana de la Terminal. Otro puerto: `python3 server.p
 - **Ejemplos que funcionaron**: cada recomendación muestra videos comparables a los que les fue bien haciendo
   eso, con cifras (mediana de vistas por día de los que lo hacen frente a los que no). La pestaña homónima reúne
   los videos similares con mejor rendimiento y los rasgos que más los separan del resto.
+- **Variantes A/B/C**: cargás 2 o 3 títulos y miniaturas (las de una prueba «Probar y comparar», que YouTube no hace
+  públicas) y Lupa las compara lado a lado, contra lo que funciona en la muestra y dentro de un feed simulado con la
+  competencia real, a tamaño normal y móvil.
 - **Carga manual**: si la descarga falla, pegás título, cifras, descripción, transcripción y competidores.
 - **Ideas de palabras clave**: autocompletado de YouTube expandido.
 - **Copiar pedido para Claude**: copia el informe con las instrucciones para que Claude (con la skill) escriba

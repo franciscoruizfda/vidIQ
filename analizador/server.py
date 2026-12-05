@@ -29,6 +29,7 @@ SCRIPTS = ROOT.parent / 'skill' / 'youtube-video-strategist' / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 import analyze_thumbnail  # noqa: E402
 import analyze_video  # noqa: E402
+import compare_variants  # noqa: E402
 import keyword_suggestions  # noqa: E402
 import manual_input  # noqa: E402
 import run_all  # noqa: E402
@@ -131,6 +132,8 @@ class Lupa:
         res['files'] = sorted(f for f in FILES if (path / f).exists())
         res['competitor_thumbs'] = sorted(p.name for p in (path / 'competitor_thumbs').glob('*.jpg')) \
             if (path / 'competitor_thumbs').is_dir() else []
+        vf = path / 'variantes' / 'variants.json'
+        res['variants'] = json.loads(vf.read_text(encoding='utf-8')) if vf.exists() else None
         res['id'] = rid
         return res
 
@@ -192,18 +195,49 @@ class Lupa:
         threading.Thread(target=work, daemon=True).start()
         return job
 
+    @staticmethod
+    def image(data_url):
+        if not data_url:
+            return None
+        try:
+            img = base64.b64decode(data_url.split(',', 1)[-1], validate=True)
+        except (binascii.Error, ValueError):
+            raise AppError('No se pudo leer la miniatura.') from None
+        if len(img) > 20 * 1024 * 1024:
+            raise AppError('La miniatura supera 20 MB.')
+        return img
+
+    def variants(self, rid, body):
+        path = self.folder(rid)
+        items = body.get('variants') or []
+        if not isinstance(items, list) or not 2 <= len(items) <= 3:
+            raise AppError('Cargá 2 o 3 variantes.')
+        tmp = path / 'variantes' / 'subidas'
+        tmp.mkdir(parents=True, exist_ok=True)
+        variants = []
+        try:
+            for i, it in enumerate(items):
+                it = it if isinstance(it, dict) else {}
+                var = {'title': str(it.get('title') or '')[:200]}
+                img = self.image(it.get('thumbnail'))
+                if img:
+                    p = tmp / f'{i}.jpg'
+                    if not compare_variants.save_image(img, str(p)):
+                        raise AppError(f'La miniatura {"ABC"[i]} no es una imagen válida.')
+                    var['thumb_path'] = str(p)
+                elif it.get('keep_thumb') and (path / 'variantes' / f'{"ABC"[i]}.jpg').exists():
+                    var['thumb_path'] = str(path / 'variantes' / f'{"ABC"[i]}.jpg')
+                variants.append(var)
+            if all(not v['title'] and not v.get('thumb_path') for v in variants[1:]):
+                raise AppError('Las variantes B y C están vacías: cargá al menos otro título u otra miniatura.')
+            return compare_variants.compare(str(path), variants, (body.get('keyword') or '').strip() or None)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def manual(self, body):
         if not (body.get('title') or '').strip():
             raise AppError('El título es obligatorio.')
-        thumb = None
-        if body.get('thumbnail'):
-            data = body['thumbnail'].split(',', 1)[-1]
-            try:
-                thumb = base64.b64decode(data, validate=True)
-            except (binascii.Error, ValueError):
-                raise AppError('No se pudo leer la miniatura.') from None
-            if len(thumb) > 20 * 1024 * 1024:
-                raise AppError('La miniatura supera 20 MB.')
+        thumb = self.image(body.get('thumbnail'))
         try:
             vid = ytlib.video_id(body['url']) if (body.get('url') or '').strip() else 'manual00000'
         except ytlib.FetchError as exc:
@@ -295,11 +329,15 @@ def make_handler(app, port):
                         if not job:
                             raise AppError('Trabajo no encontrado.')
                         return self.send(dict(job, steps=[dict(s) for s in job['steps']]))
-                m = re.fullmatch(r'/files/([\w-]+)/(?:(competitor_thumbs)/)?([\w.-]+)', path)
+                m = re.fullmatch(r'/files/([\w-]+)/(?:(competitor_thumbs|variantes)/)?([\w.-]+)', path)
                 if m:
                     folder = app.folder(m.group(1))
                     name = m.group(3)
-                    if m.group(2):
+                    if m.group(2) == 'variantes':
+                        if not re.fullmatch(r'[ABC]\.jpg', name):
+                            raise AppError('Archivo no válido.')
+                        f = folder / 'variantes' / name
+                    elif m.group(2):
                         if not re.fullmatch(r'\d{2}_[\w-]{11}\.jpg', name):
                             raise AppError('Archivo no válido.')
                         f = folder / 'competitor_thumbs' / name
@@ -346,6 +384,9 @@ def make_handler(app, port):
                     except ytlib.FetchError as exc:
                         raise AppError(str(exc)) from None
                     return self.send(rows)
+                m = re.fullmatch(r'/api/reports/([\w-]+)/variants', path)
+                if m:
+                    return self.send(app.variants(m.group(1), data))
                 m = re.fullmatch(r'/api/reports/([\w-]+)/(reanalyze|delete)', path)
                 if m:
                     if m.group(2) == 'delete':

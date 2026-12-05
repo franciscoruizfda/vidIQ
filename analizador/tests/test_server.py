@@ -68,6 +68,38 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.req(f'/api/reports/{rid}/delete', {})[0], 200)
         self.assertEqual(self.req('/api/reports/' + rid)[0], 400)
 
+    def test_variants(self):
+        import base64
+        import io
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new('RGB', (1280, 720), (230, 40, 40)).save(buf, 'PNG')
+        png = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+        code, body = self.req('/api/manual', {'url': 'https://youtu.be/dQw4w9WgXcQ', 'title': 'Cómo hacer pan casero',
+                                              'views': '12000', 'duration': '10:00', 'published': 'hace 2 meses',
+                                              'competitors': 'Pan casero fácil en 5 minutos | Canal | 1,2 M | 8:00 | hace 3 años\n'
+                                                             'PAN CASERO SIN AMASAR | Otro | 3 mil | 8:00 | hace 3 años'})
+        rid = json.loads(body)['report']
+        self.assertEqual(self.req(f'/api/reports/{rid}/variants', {'variants': [{'title': 'x'}]})[0], 400)
+        self.assertEqual(self.req(f'/api/reports/{rid}/variants', {'variants': [{}, {}]})[0], 400)
+        self.assertEqual(self.req(f'/api/reports/{rid}/variants',
+                                  {'variants': [{}, {'thumbnail': 'data:image/png;base64,bm9pbWFnZW4='}]})[0], 400)
+        code, body = self.req(f'/api/reports/{rid}/variants', {'variants': [
+            {'title': ''}, {'title': 'Pan casero en 5 minutos (sin amasar)', 'thumbnail': png},
+            {'title': 'ESTE PAN ES INCREÍBLE NO VAS A CREER 😱😱😱'}]})
+        self.assertEqual(code, 200, body)
+        res = json.loads(body)
+        self.assertEqual([v['label'] for v in res['variants']], ['A', 'B', 'C'])
+        self.assertEqual(res['variants'][0]['title'], 'Cómo hacer pan casero')
+        self.assertNotEqual(res['best'], 'C')
+        self.assertTrue(res['verdict'])
+        rep = json.loads(self.req('/api/reports/' + rid)[1])
+        self.assertEqual(rep['variants']['best'], res['best'])
+        code, img = self.req(f'/files/{rid}/variantes/B.jpg')
+        self.assertEqual((code, img[:3]), (200, b'\xff\xd8\xff'))
+        self.assertEqual(self.req(f'/files/{rid}/variantes/variants.json')[0], 400)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'analisis', rid, 'variantes', 'subidas')))
+
     def test_protections(self):
         self.assertEqual(self.req('/api/manual', {'title': 'x'}, token='mal')[0], 403)
         self.assertEqual(self.req('/api/status', headers={'Host': 'evil.example'})[0], 403)

@@ -71,6 +71,12 @@ Produce `analysis.json` (todas las cifras), `report.md` (informe base con tabler
 
 Con competencia o videos del canal, cada recomendación que se puede medir trae `evidence_data`: cuántos videos comparables siguen el consejo, su mediana de rendimiento (vistas por día si hay fechas) frente a los que no, y los 3 mejores ejemplos con enlace. `analysis.json → evidence` agrega `patterns` (rasgos que más separan a los mejores de la muestra) y `winners` (videos similares que funcionaron, por vistas por suscriptor cuando se puede). Usalos para justificar cada consejo con ejemplos concretos; si la muestra contradice una regla general, decilo. Es correlación en una muestra chica (el tema, el canal y el momento pesan más), no causa. `search_videos.py --enrich N` (por defecto 15) completa fechas y suscriptores que la búsqueda plana no trae.
 
+**Variantes A/B/C** (si el video tiene una prueba «Probar y comparar» o el usuario duda entre opciones)
+```bash
+python3 scripts/compare_variants.py analisis/ID --title "" --title "Variante B" --title "Variante C" [--thumb a.jpg --thumb b.jpg --thumb c.jpg]
+```
+Las variantes de una prueba no son públicas (cada espectador ve una y la API devuelve solo esa): pedí al usuario las otras. Compara rúbrica de título y miniatura, contraste con los patrones de la muestra y avisa si dos variantes son casi iguales. Escribe `variantes/variants.json`. El veredicto real lo da la prueba (YouTube elige por proporción de tiempo de reproducción).
+
 **6. Lectura editorial (lo que los scripts no pueden hacer)**
 - **Mira** `thumbnail.jpg`, `thumb_mobile.png` y `comparison_grid.png`. Evalúa con [miniaturas.md](references/miniaturas.md).
 - **Lee** la transcripción completa (`transcript.json`) y evalúa apertura, estructura y cierre con [gancho-y-retencion.md](references/gancho-y-retencion.md).

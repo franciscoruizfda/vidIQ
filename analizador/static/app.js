@@ -131,7 +131,7 @@ function job(id) {
 
 // ---------------------------------------------------------------- informe
 const TABS = [['resumen', 'Resumen'], ['miniatura', 'Miniatura'], ['titulo', 'Título y SEO'], ['gancho', 'Gancho y ritmo'],
-  ['canal', 'Canal'], ['competencia', 'Competencia'], ['similares', 'Ejemplos que funcionaron'], ['transcripcion', 'Transcripción']];
+  ['canal', 'Canal'], ['competencia', 'Competencia'], ['similares', 'Ejemplos que funcionaron'], ['variantes', 'Variantes A/B/C'], ['transcripcion', 'Transcripción']];
 
 async function report(id, tab) {
   if (!current || current.id !== id) {
@@ -140,7 +140,7 @@ async function report(id, tab) {
   }
   const r = current, v = r.video, S = r.sections;
   const views = {resumen: tabSummary, miniatura: tabThumb, titulo: tabTitle, gancho: tabHook, canal: tabChannel,
-    competencia: tabComp, similares: tabSimilar, transcripcion: tabTranscript};
+    competencia: tabComp, similares: tabSimilar, variantes: tabVariants, transcripcion: tabTranscript};
   render(`<section class="rhead">
     ${r.files.includes('thumbnail.jpg') ? `<img class="rthumb" src="/files/${id}/thumbnail.jpg" alt="Miniatura">` : ''}
     <div><h1>${esc(v.title)}</h1>
@@ -158,6 +158,7 @@ async function report(id, tab) {
     </div></section>
     <nav class="tabs">${TABS.map(([k, l]) => `<a href="#/r/${id}/${k}" class="${k === tab ? 'active' : ''}">${l}</a>`).join('')}</nav>
     <section class="tab">${(views[tab] || tabSummary)(r, S, id)}</section>`);
+  if (tab === 'variantes') bindVariants(r, id, tab);
   document.getElementById('copy').onclick = () => copyPrompt(id);
   const del = document.getElementById('del');
   del.onclick = async () => {
@@ -363,6 +364,90 @@ function tabComp(r, S, id) {
     ${c.small_channel_breakouts?.length ? `<h3>Canales chicos que superan sus suscriptores</h3><table class="list"><tr><th>Video</th><th>Vistas</th><th>Suscriptores</th><th>Vistas/sub</th></tr>
       ${c.small_channel_breakouts.map(x => `<tr><td>${esc(x.title)}</td><td>${compact(x.views)}</td><td>${compact(x.subs)}</td><td>${x.views_per_sub}</td></tr>`).join('')}</table>` : ''}
     ${vids.length ? `<h3>Miniaturas</h3><div class="thumbs">${vids.map(f => `<img src="/files/${id}/competitor_thumbs/${esc(f)}" alt="">`).join('')}</div>` : ''}</div>`;
+}
+
+// ---------------------------------------------------------------- variantes A/B/C
+const readFile = file => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(file); });
+
+function tabVariants(r, S, id) {
+  const R = r.variants, v = r.video;
+  const prev = R ? Object.fromEntries(R.variants.map(x => [x.label, x])) : {};
+  const stamp = R ? encodeURIComponent(R.generated_at) : '';
+  const cur = l => prev[l]?.thumb && !prev[l].thumb_is_original ? `/files/${id}/variantes/${l}.jpg?t=${stamp}`
+    : r.files.includes('thumbnail.jpg') ? `/files/${id}/thumbnail.jpg` : null;
+  const form = `<div class="card"><h2>Comparar variantes de título y miniatura</h2>
+    <p class="small">YouTube no hace públicas las variantes de una prueba «Probar y comparar»: a cada espectador le muestra una sola,
+      y la página y la API devuelven solo esa. Lupa leyó este título: <b>«${esc(v.title)}»</b>${r.files.includes('thumbnail.jpg') ? ' y la miniatura de arriba' : ''}.
+      Cargá las otras variantes (las ves en YouTube Studio) para compararlas.</p>
+    <form id="vform"><div class="vgrid">${['A', 'B', 'C'].map((l, i) => `<fieldset class="vin"><legend>Variante ${l}${i === 2 ? ' <span class="muted">(opcional)</span>' : ''}</legend>
+      <label>Título<textarea name="t${l}" rows="2" maxlength="200" placeholder="${i ? 'Vacío = mismo título que A' : ''}">${esc(prev[l] ? (prev[l].title_is_original && i ? '' : prev[l].title) : (i ? '' : v.title))}</textarea></label>
+      <label>Miniatura<input name="f${l}" type="file" accept="image/*"></label>
+      ${cur(l) ? `<img class="vprev" src="${cur(l)}" alt="">` : ''}
+      <p class="muted small">${prev[l]?.thumb && !prev[l].thumb_is_original ? 'Se mantiene la miniatura cargada antes si no elegís otra.' : 'Sin archivo = la miniatura actual del video.'}</p></fieldset>`).join('')}</div>
+      <div class="row vact"><label>Palabra clave<input name="kw" value="${esc(R?.keyword || r.keyword || '')}"></label><button>Comparar</button></div></form></div>`;
+  if (!R) return form;
+  const V = R.variants;
+  const res = `<div class="card"><h2>Resultado</h2><p class="verdict">${esc(R.verdict)}</p>
+    ${R.reasons.length ? `<ul class="plain">${R.reasons.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${R.notes.map(x => `<p class="warn small">${esc(x)}</p>`).join('')}
+    <p class="muted small">Rúbrica de señales y contraste con ${R.n_peers ? `${R.n_peers} videos comparables (por ${esc(R.metric)})` : 'la muestra (sin videos comparables)'}.
+      No es una predicción: en la prueba real YouTube elige la variante con mayor proporción de tiempo de reproducción.</p>
+    <div class="vgrid">${V.map(x => `<div class="vres${x.label === R.best ? ' best' : ''}">
+      <div class="rtop"><b>${x.label}</b>${x.label === R.best ? '<span class="pill ok">mejores señales</span>' : ''}</div>
+      ${x.thumb ? `<img src="/files/${id}/variantes/${x.label}.jpg?t=${stamp}" alt="">` : ''}
+      <p class="vt">${esc(x.title)}</p><p class="muted small">En móvil: «${esc(x.title_metrics.visible_mobile_aprox)}»</p>
+      <ul class="scores">${[['título', x.title_score], ['miniatura', x.thumb_score], ['total', Math.min(10, x.total)]].map(([k, sc]) =>
+        `<li><span>${k}</span><div class="bar"><i class="${scoreClass(sc)}" data-w="${(sc ?? 0) * 10}"></i></div><b>${sc ?? '–'}</b></li>`).join('')}</ul>
+      ${[...x.title_flags, ...(x.thumb_flags || [])].filter(f => f.level !== 'ok').map(f => `<p class="small"><span class="pill ${f.level}">${esc(f.level)}</span>${esc(f.msg)}</p>`).join('')}
+      ${x.fit.length ? `<h3>Frente a lo que funciona</h3><ul class="plain small">${x.fit.map(f => `<li>${f.follows ? '✓' : '✗'} ${esc(f.label)} <span class="muted">(${num(f.lift)}×)</span>
+        ${f.example && f.follows ? `<br><a href="${esc(f.example.url)}" target="_blank" rel="noreferrer" class="muted">ej.: ${esc(f.example.title)}</a>` : ''}</li>`).join('')}</ul>` : ''}
+      </div>`).join('')}</div></div>`;
+  const feed = R.feed.length ? `<div class="card"><h2>Así se vería entre la competencia</h2>
+    <p class="muted small">Resultados reales de la búsqueda con tu variante en el tercer lugar. Mirala a tamaño móvil: ¿se entiende y se distingue en un segundo?</p>
+    <div class="row feedctl">${V.map(x => `<button type="button" class="ghost${x.label === R.best ? ' on' : ''}" data-var="${x.label}">Variante ${x.label}</button>`).join('')}
+      <label class="check"><input type="checkbox" id="feedsm"> Tamaño móvil</label></div>
+    <div class="feed" id="feed"></div></div>` : '';
+  return form + res + feed;
+}
+
+function feedCard(img, title, meta, dur, mine) {
+  return `<div class="fc${mine ? ' mine' : ''}"><div class="fimg"><img src="${img}" alt="">${dur && dur !== 'n/d' ? `<span class="dur">${esc(dur)}</span>` : ''}</div>
+    <p class="ft">${esc(title)}</p><p class="fm">${meta}</p></div>`;
+}
+
+function drawFeed(r, id, label) {
+  const R = r.variants, box = document.getElementById('feed');
+  if (!box) return;
+  const x = R.variants.find(y => y.label === label), v = r.video, stamp = encodeURIComponent(R.generated_at);
+  const img = x.thumb ? `/files/${id}/variantes/${x.label}.jpg?t=${stamp}` : `/files/${id}/thumbnail.jpg`;
+  const cards = R.feed.map(c => feedCard(`/files/${id}/competitor_thumbs/${esc(c.thumb)}`, c.title,
+    `${esc(c.channel || '')}<br>${compact(c.views)} vistas${c.age_days != null ? ' · hace ' + (c.age_days >= 365 ? Math.round(c.age_days / 365) + ' a' : c.age_days + ' d') : ''}`, c.duration));
+  cards.splice(Math.min(2, cards.length), 0, feedCard(img, x.title, `${esc(v.channel_title || '')}<br>${compact(v.views)} vistas`, v.duration, true));
+  box.innerHTML = cards.join('');
+  document.querySelectorAll('[data-var]').forEach(b => b.classList.toggle('on', b.dataset.var === label));
+}
+
+function bindVariants(r, id, tab) {
+  const f = document.getElementById('vform');
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Comparando…';
+    try {
+      const variants = [];
+      for (const l of ['A', 'B', 'C']) {
+        const title = f.elements['t' + l].value.trim(), file = f.elements['f' + l].files[0];
+        const prevV = r.variants?.variants.find(x => x.label === l);
+        if (l === 'C' && !title && !file && !(prevV && !prevV.thumb_is_original)) continue;
+        variants.push({title, thumbnail: file ? await readFile(file) : null, keep_thumb: !!(prevV && !prevV.thumb_is_original)});
+      }
+      await api(`/api/reports/${id}/variants`, {variants, keyword: f.elements.kw.value});
+      current = null; await report(id, tab); toast('Variantes comparadas.');
+    } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = 'Comparar'; }
+  };
+  if (!r.variants?.feed?.length) return;
+  drawFeed(r, id, r.variants.best);
+  document.querySelectorAll('[data-var]').forEach(b => b.onclick = () => drawFeed(r, id, b.dataset.var));
+  document.getElementById('feedsm').onchange = e => document.getElementById('feed').classList.toggle('small', e.target.checked);
 }
 
 function tabTranscript(r) {

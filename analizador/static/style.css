@@ -181,3 +181,27 @@ figcaption { font-size: .8rem; color: var(--muted); margin-top: .3rem; }
 .ex img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; background: var(--panel2); }
 .ext { font-weight: 600; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .exm { color: var(--muted); font-size: .78rem; }
+
+/* variantes A/B/C */
+.vgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: .8rem; }
+.vin { border: 1px solid var(--line); border-radius: 10px; padding: .6rem .8rem; margin: 0; display: flex; flex-direction: column; gap: .5rem; }
+.vin legend { font-weight: 600; padding: 0 .3rem; }
+.vprev, .vres img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; }
+.vact { margin-top: .8rem; align-items: end; gap: .8rem; }
+.vact label { flex: 1; }
+.verdict { font-size: 1.1rem; font-weight: 600; }
+.vres { border: 1px solid var(--line); border-radius: 10px; padding: .7rem; background: var(--panel2); }
+.vres.best { border-color: var(--good); }
+.vres .vt { font-weight: 600; margin: .4rem 0 .1rem; }
+.vres h3 { margin: .7rem 0 .3rem; font-size: .9rem; }
+.feedctl { gap: .5rem; align-items: center; margin-bottom: .8rem; flex-wrap: wrap; }
+.feedctl button.on { border-color: var(--accent); color: var(--text); }
+.feed { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem .8rem; background: #0f0f0f; padding: .8rem; border-radius: 10px; }
+.feed.small { grid-template-columns: repeat(auto-fill, minmax(168px, 168px)); }
+.fc .fimg { position: relative; }
+.fc img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; display: block; }
+.fc .dur { position: absolute; right: 4px; bottom: 4px; background: rgba(0, 0, 0, .8); color: #fff; font-size: .72rem; padding: 0 .3rem; border-radius: 4px; }
+.fc .ft { margin: .45rem 0 .15rem; font-weight: 600; font-size: .9rem; line-height: 1.3; color: #f1f1f1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.fc .fm { margin: 0; color: #aaa; font-size: .78rem; }
+.feed.small .ft { font-size: .78rem; }
+.fc.mine { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
