@@ -54,6 +54,7 @@ const ICONS = {
   ext: '<path d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/>',
   spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/>',
   text: '<path d="M4 5h16M4 10h16M4 15h10M4 20h7"/>',
+  arrow: '<line x1="4" y1="12" x2="20" y2="12"/><polyline points="14 6 20 12 14 18"/>',
 };
 const ic = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.info}</svg>`;
 const AREA_ICON = {título: 'type', miniatura: 'image', gancho: 'zap', estructura: 'list', contenido: 'file', seo: 'search',
@@ -95,6 +96,28 @@ const xfmt = r => r == null ? '–' : num(Math.round(r * 10) / 10) + '×';
 const miniEx = (e, thumb) => `<a class="mx" href="${esc(e.url)}" target="_blank" rel="noreferrer" title="${esc(e.title)}">
   <span class="mximg"><img src="${thumb(e.id)}" alt="" loading="lazy"><span class="xbadge good">${xfmt(e.perf)}</span></span>
   <small>${esc(e.channel || (e.source === 'tu canal' ? 'Tu canal' : ''))}</small></a>`;
+
+// packaging de referencia: cómo titulan y hacen miniaturas otros canales del tema
+function pkCard(x, th, mine) {
+  return `<a class="pk${mine ? ' mine' : ''}" href="${esc(x.url)}" target="_blank" rel="noreferrer">
+    <span class="mximg"><img src="${th(x.id)}" alt="" loading="lazy"><span class="xbadge ${x.perf >= 1 ? 'good' : 'bad'}">${xfmt(x.perf)}</span>${x.duration ? `<span class="dur">${esc(x.duration)}</span>` : ''}</span>
+    <b>${esc(x.title)}</b><small>${mine ? 'Tu video' : esc(x.channel || '')}${x.views != null ? ' · ' + compact(x.views) + ' vistas' : ''}</small>
+    ${x.done ? `<span class="pill na">ya tenés uno parecido</span>` : ''}</a>`;
+}
+
+function packagingSection(m, th) {
+  const pk = m.packaging || {}, chans = m.reference_channels || [];
+  if (!(pk.ideas || []).length && !(pk.redo || []).length && !chans.length) return '';
+  return `<h2 class="sec">${ic('image')} Packaging de referencia <small>títulos y miniaturas de otros canales de tu tema que funcionan</small></h2>
+    ${(pk.ideas || []).length ? `<div class="card"><h3 class="sub">${ic('spark')} Ideas para tus próximos videos</h3>
+      <div class="pkgrid">${pk.ideas.map(x => pkCard(x, th)).join('')}</div></div>` : ''}
+    ${(pk.redo || []).length ? `<div class="card"><h3 class="sub">${ic('refresh')} Para rehacer tus videos <small>los tuyos que rindieron menos, junto a versiones del mismo tema que funcionan</small></h3>
+      ${pk.redo.map(r => `<div class="redo-row">${pkCard(r.video, th, true)}<span class="arrow">${ic('arrow', 'lg')}</span><div class="pkgrid three">${r.refs.map(x => pkCard(x, th)).join('')}</div></div>`).join('')}</div>` : ''}
+    ${chans.length ? `<div class="card"><h3 class="sub">${ic('users')} Canales de referencia <small>${chans.length} canales de tu tema que rinden bien</small></h3>
+      <div class="refch">${chans.map(c => `<a class="rc" href="${esc(c.url || c.best.url)}" target="_blank" rel="noreferrer">
+        <img src="${th(c.best.id)}" alt="" loading="lazy"><span class="av">${esc((c.title || '?').trim()[0] || '?').toUpperCase()}</span>
+        <b>${esc(c.title || 'Canal')}</b><small>${c.n} ${c.n === 1 ? 'video' : 'videos'} del tema · <span class="${c.median_perf >= 1.3 ? 'good' : ''}">${xfmt(c.median_perf)}</span></small></a>`).join('')}</div></div>` : ''}`;
+}
 
 // acción del análisis de canal, con prueba en el canal y en otros canales
 function actionCard(a, i, th) {
@@ -828,6 +851,7 @@ async function channelReport(crid) {
     : recs.length ? `<h2 class="sec">${ic('target')} Hacé esto primero</h2><div class="bigrecs">${recs.slice(0, 3).map((x, i) => bigRec(x, i)).join('')}</div>` : ''}
   ${acts.length && recs.length ? `<details class="card fold"><summary><h2 class="sec2">${ic('alert')} Señales del canal (${recs.length})</h2></summary><ol class="recs">${recs.map(recItem).join('')}</ol></details>`
     : recs.length > 3 ? `<ol class="recs">${recs.slice(3).map(recItem).join('')}</ol>` : ''}
+  ${packagingSection(m, th)}
   ${(m.top || []).length ? `<h2 class="sec">${ic('star')} Tus éxitos <small>cuántas veces la mediana del canal</small></h2><div class="hits">${m.top.map(x => vcard(x, 'good')).join('')}</div>` : ''}
   ${pats.length ? `<h2 class="sec">${ic('bars')} Qué funciona en tu canal</h2><div class="pats">${pats.map(pattern).join('')}</div>` : ''}
   <div class="cols2">

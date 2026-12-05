@@ -38,6 +38,8 @@ plegado en «Por qué».
   Además busca videos de otros canales del mismo tema: «Hacé esto primero» trae de 3 a 6 acciones respaldadas por
   el canal y por esos otros canales, con miniaturas de ejemplo, y hay una sección de miniaturas de otros canales que
   funcionan y se parecen a las de tus éxitos.
+  La sección «Packaging de referencia» muestra títulos y miniaturas de otros canales del tema como ideas para próximos
+  videos, propone referencias para rehacer los videos que rindieron menos y lista los canales de referencia.
 - **Palabras clave**: autocompletado de YouTube expandido, ordenado por cuántas veces aparece cada frase.
 - **Carga manual**: si la descarga falla, pegás título, cifras, descripción, transcripción y competidores.
 - **Copiar pedido para Claude**: copia el informe con las instrucciones para que Claude (con la skill) escriba

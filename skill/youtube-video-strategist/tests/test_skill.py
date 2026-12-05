@@ -317,6 +317,14 @@ class ChannelAnalysisTest(unittest.TestCase):
                 self.assertTrue(res['metrics']['look_alikes'])
                 self.assertGreaterEqual(res['metrics']['look_alikes'][0]['perf'], 1.3)
             self.assertIn('nuevo:mejor configuración', [a['id'] for a in acts])
+            pk = res['metrics']['packaging']
+            self.assertTrue(pk['ideas'])
+            self.assertTrue(all(x['perf'] >= 1.3 for x in pk['ideas']))
+            self.assertTrue(pk['redo'])
+            for r in pk['redo']:
+                self.assertLess(r['video']['perf'], 1)
+                self.assertTrue(all(x['perf'] >= 1.2 and x['channel'].startswith('Otro canal') for x in r['refs']))
+            self.assertTrue(res['metrics']['reference_channels'])
         finally:
             shutil.rmtree(d)
 

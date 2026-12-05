@@ -293,7 +293,7 @@ def build(folder):
 
     # ---- otros canales del mismo tema: acciones con prueba y miniaturas parecidas que funcionan
     npath = os.path.join(folder, 'niche.json')
-    res_actions, m['look_alikes'], m['niche'] = [], [], None
+    res_actions, m['look_alikes'], m['niche'], m['reference_channels'], m['packaging'] = [], [], None, [], None
     if os.path.exists(npath):
         niche = ytlib.load_json(npath)
         others = channel_niche.niche_items(niche, main)
@@ -306,6 +306,8 @@ def build(folder):
                                'examples': nev['examples'][:3] if nev['verdict'] == 'apoya' else nev['counter'][:3]}
         res_actions = channel_niche.actions(items, others, m)
         m['look_alikes'] = channel_niche.look_alikes([v for v in ranked[:6]], others)
+        m['reference_channels'] = channel_niche.reference_channels(others)
+        m['packaging'] = channel_niche.packaging(items, others)
     m['score'] = _score(m, f)
     order = {'alta': 0, 'media': 1, 'baja': 2, 'info': 3, 'ok': 4}
     recs = sorted([x for x in f if x['level'] in ('alta', 'media', 'baja')], key=lambda x: order[x['level']])
@@ -353,6 +355,21 @@ def render(res):
                 ev.append(f"en otros canales del tema {a['niche']['ratio']}×")
             L.append(f"{i}. **{a['title']}.** {a['why']} ({' · '.join(ev)})")
             L += [f"   - Ejemplo: {x['title']} ({x.get('channel') or 'tu canal'}, {x['perf']}×) {x['url']}" for x in a['examples'][:2]]
+        L.append('')
+    pk = m.get('packaging') or {}
+    if pk.get('ideas'):
+        L.append('## Packaging de referencia: ideas para próximos videos')
+        L += [f"- {x['title']} — {x.get('channel') or ''}, {x['perf']}× · {x['url']}" for x in pk['ideas']]
+        L.append('')
+    if pk.get('redo'):
+        L.append('## Para rehacer tus videos')
+        for r in pk['redo']:
+            L.append(f"- **{r['video']['title']}** ({r['video']['perf']}×) → referencias:")
+            L += [f"   - {x['title']} — {x.get('channel') or ''}, {x['perf']}× · {x['url']}" for x in r['refs']]
+        L.append('')
+    if m.get('reference_channels'):
+        L.append('## Canales de referencia')
+        L += [f"- {c['title']}: {c['n']} videos del tema, mediana {c['median_perf']}×" for c in m['reference_channels']]
         L.append('')
     if res['recommendations']:
         L.append('## Señales del canal')

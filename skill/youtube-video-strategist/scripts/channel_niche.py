@@ -71,11 +71,11 @@ def dominants(videos, share=0.4):
     return [(w, tk.stem(tk.strip_accents(w))) for w, c in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0])) if n and c >= share * n]
 
 
-def queries(videos, limit=5):
+def queries(videos, limit=8):
     """Búsquedas del tema: títulos de los mayores éxitos (recortados) y frases frecuentes de los éxitos."""
     ranked = sorted([v for v in videos if v.get('perf') is not None], key=lambda v: -v['perf'])
     qs = []
-    for v in ranked[:3]:
+    for v in ranked[:5]:
         ws = tk.content_words(_clean(v.get('title')))[:6]
         if len(ws) >= 2:
             qs.append(' '.join(ws))
@@ -107,7 +107,7 @@ def _thumb(item, tdir):
         return None
 
 
-def collect(out, meta, videos, lang=None, region=None, include_shorts=False, max_thumbs=80):
+def collect(out, meta, videos, lang=None, region=None, include_shorts=False, max_thumbs=140):
     """Busca videos de otros canales del mismo tema. Escribe niche.json y niche_thumbs/."""
     qs = queries(videos)
     own = meta.get('id')
@@ -356,6 +356,80 @@ def new_topics(own, others, common=()):
                     'own': None, 'niche': {'ratio': round(r, 2), 'verdict': 'apoya', 'n': len(others), 'n_yes': len(vids)},
                     'examples': [_ex(x) for x in ex], 'own_examples': [], 'score': round(math.log(r) * 0.8, 3)})
     return sorted(out, key=lambda a: -a['score'])
+
+
+def _topic_stems(title, skip):
+    """Palabras del título sin las que comparte todo el tema (p. ej. el juego); si no queda ninguna, todas."""
+    full = evidence.stems(title)
+    return (full - skip) or full
+
+
+def _sim(a, b):
+    return len(a & b) / len(a | b) if a and b else 0.0
+
+
+def reference_channels(others, k=12):
+    """Canales del mismo tema que más se destacan: cuántos videos aparecieron y cómo rinden."""
+    by = {}
+    for x in others:
+        key = x.get('channel_id') or x.get('channel_title')
+        if key:
+            by.setdefault(key, []).append(x)
+    rows = []
+    for key, vids in by.items():
+        med = median([x['perf'] for x in vids])
+        best = max(vids, key=lambda x: (x['perf'], x['id']))
+        rows.append({'id': vids[0].get('channel_id'), 'title': vids[0].get('channel_title'), 'n': len(vids),
+                     'median_perf': round(med, 2), 'best': _ex(best),
+                     'url': f"https://www.youtube.com/channel/{vids[0]['channel_id']}" if vids[0].get('channel_id') else None,
+                     'score': med * math.log(1 + len(vids))})
+    rows.sort(key=lambda r: (-r['score'], r['title'] or ''))
+    return [r for r in rows if r['median_perf'] >= 0.8][:k]
+
+
+def packaging(own, others, k_ideas=12, k_redo=5):
+    """Cómo empaquetan otros canales del tema: ideas para próximos videos y referencias para rehacer videos propios."""
+    skip = {d[1] for d in dominants(own)} | {d[1] for d in dominants(others)}
+    own_st = [(v, _topic_stems(v.get('title'), skip)) for v in own]
+    # ideas: lo que mejor rinde en otros canales, variado (máx. 2 por canal) y distinto de lo que el canal ya hizo
+    ideas, per, seen = [], {}, set()
+    for x in sorted(others, key=lambda x: (-x['perf'], x['id'])):
+        if x['perf'] < 1.3:
+            break
+        c = x.get('channel_title') or x['id']
+        if per.get(c, 0) >= 2 or tk.norm(x.get('title')) in seen:
+            continue
+        seen.add(tk.norm(x.get('title')))
+        st_ = _topic_stems(x.get('title'), skip)
+        near = max(((_sim(st_, o), v) for v, o in own_st), key=lambda t: t[0], default=(0, None))
+        per[c] = per.get(c, 0) + 1
+        ideas.append(dict(_ex(x), done=near[0] >= 0.5, like=near[1].get('title') if near[0] >= 0.5 else None))
+        if len(ideas) >= k_ideas:
+            break
+    ideas.sort(key=lambda i: i['done'])  # primero las que el canal todavía no hizo
+    # rehacer: videos propios que rindieron por debajo de lo normal, con versiones del mismo tema que funcionan
+    redo, done_t = [], set()
+    weak = sorted([v for v in own if v.get('perf') is not None and v['perf'] < 1], key=lambda v: (v['perf'], v['id']))
+    for v, st_ in [(v, _topic_stems(v.get('title'), skip)) for v in weak]:
+        if tk.norm(v.get('title')) in done_t:
+            continue
+        done_t.add(tk.norm(v.get('title')))
+        refs = sorted(((_sim(st_, _topic_stems(x.get('title'), skip)), x) for x in others if x['perf'] >= 1.2),
+                      key=lambda t: (-t[0], -t[1]['perf'], t[1]['id']))
+        picked, titles = [], set()
+        for sim, x in refs:
+            if sim < 0.15 or tk.norm(x.get('title')) in titles:
+                continue
+            titles.add(tk.norm(x.get('title')))
+            picked.append(dict(_ex(x), similarity=round(sim, 2)))
+            if len(picked) >= 3:
+                break
+        refs = picked
+        if refs:
+            redo.append({'video': _ex(v), 'refs': refs})
+        if len(redo) >= k_redo:
+            break
+    return {'ideas': ideas, 'redo': redo}
 
 
 def look_alikes(own_top, others, k=8):
