@@ -146,9 +146,9 @@ window.addEventListener('hashchange', route);
 
 // ---------------------------------------------------------------- inicio
 const MODES = [
-  ['video', 'play', 'Un video', '¿Por qué este video funciona, o no?', 'Pegá el enlace de un video público y Lupa te dice qué cambiar primero.'],
-  ['canal', 'tv', 'Un canal', '¿Qué funciona en este canal?', 'Pegá el enlace o el @ de un canal y Lupa te muestra qué repetir y qué evitar.'],
-  ['palabras', 'key', 'Palabras clave', '¿Qué busca la gente sobre tu tema?', 'Escribí un tema y Lupa junta lo que la gente escribe en la búsqueda de YouTube.']];
+  ['video', 'play', 'Un video', '¿Por qué este video funciona, o no?', 'Pegá un enlace y te digo qué cambiar primero.'],
+  ['canal', 'tv', 'Un canal', '¿Qué funciona en este canal?', 'Pegá el enlace o el @ y te muestro qué repetir y qué evitar.'],
+  ['palabras', 'key', 'Palabras clave', '¿Qué busca la gente sobre tu tema?', 'Escribí un tema y te muestro lo que más se busca.']];
 
 async function home(mode = 'video') {
   const M = MODES.find(m => m[0] === mode) || MODES[0];
@@ -169,6 +169,7 @@ async function home(mode = 'video') {
     canal: `<form id="gochan" class="go">
       <input id="curl" required placeholder="@canal o https://www.youtube.com/@canal" aria-label="Canal" autocomplete="off">
       <select id="climit" aria-label="Cuántos videos"><option value="30">30 videos</option><option value="50" selected>50 videos</option><option value="100">100 videos</option></select>
+      <label class="check" title="Por defecto solo se analizan videos largos"><input id="cshorts" type="checkbox"> Incluir Shorts</label>
       <button>${ic('search')} Analizar canal</button></form>`,
     palabras: `<form id="kform" class="go">
       <input id="kq" required placeholder="Tema, p. ej. pan casero" aria-label="Tema" autocomplete="off">
@@ -193,14 +194,12 @@ async function home(mode = 'video') {
   };
   if (M[0] === 'canal') v('gochan').onsubmit = async e => {
     e.preventDefault();
-    try { const j = await api('/api/channel', {channel: v('curl').value, limit: Number(v('climit').value)}); location.hash = '#/job/' + j.id; }
+    try { const j = await api('/api/channel', {channel: v('curl').value, limit: Number(v('climit').value), shorts: v('cshorts').checked}); location.hash = '#/job/' + j.id; }
     catch (err) { toast(err.message, true); }
   };
   if (M[0] === 'palabras') { v('kform').onsubmit = e => { e.preventDefault(); keywordSearch(); }; return; }
   api('/api/status').then(s => {
-    v('status').innerHTML =
-      chip(s.ytdlp, 'yt-dlp', 'pip3 install yt-dlp') + chip(s.api_key, 'API de YouTube', 'opcional, en Ajustes') +
-      chip(s.pillow, 'Análisis de miniatura', 'pip3 install pillow') + chip(s.google.channels.length, 'Cuenta de Google', 'opcional, en Mis canales') +
+    v('status').innerHTML = (!s.ytdlp ? chip(false, 'yt-dlp', 'pip3 install yt-dlp') : '') + (!s.pillow ? chip(false, 'Análisis de miniatura', 'pip3 install pillow') : '') +
       (!s.ytdlp && !s.api_key ? '<p class="warn">Sin yt-dlp ni API key solo se obtiene el título. Instalá yt-dlp o usá la <a href="#/manual">carga manual</a>.</p>' : '');
   }).catch(() => {});
   api('/api/reports').then(list => {
@@ -232,14 +231,15 @@ async function keywordSearch() {
     out.innerHTML = `<h2 class="sec">${ic('star')} Las más repetidas</h2>
       <div class="kwtop">${top.map((x, i) => `<div class="kwt"><span class="kwn">${i + 1}</span><b>${esc(x.text)}</b><div class="bar"><i class="good" data-w="${x.hits / max * 100}"></i></div><small class="muted">${x.hits} ${x.hits === 1 ? 'aparición' : 'apariciones'}</small></div>`).join('')}</div>
       ${rest.length ? `<h2 class="sec">${ic('list')} Más ideas (${rest.length})</h2>${hbars(rest.map(x => ({label: x.text, value: x.hits})), n => n, false)}` : ''}
-      <p class="muted small">${ic('info')} No es volumen de búsqueda: cuantas más veces aparece una frase en el autocompletado, más señal de que la gente la escribe.</p>`;
+      <p class="muted small center">${ic('info')} Apariciones en el autocompletado de YouTube, no volumen de búsqueda.</p>`;
     applyDynamic(out);
   } catch (err) { out.innerHTML = `<p class="warn">${esc(err.message)}</p>`; }
 }
 
 // ---------------------------------------------------------------- progreso
 function job(id) {
-  render(`<section class="card narrow"><h1>${ic('search', 'lg')} Analizando…</h1><ol id="steps" class="steps"></ol><p id="jobmsg" class="muted">Esto puede tardar entre 20 segundos y un par de minutos.</p></section>`);
+  render(`<section class="card narrow"><div class="jobhead">${ic('search', 'lg pulse')}<div><h1>Analizando…</h1><p id="jobmsg" class="muted">Entre 20 segundos y un par de minutos.</p></div></div>
+    <div class="progress"><i id="jobbar" data-w="3"></i></div><ol id="steps" class="steps"></ol></section>`);
   const tick = async () => {
     let j;
     try { j = await api('/api/jobs/' + id); } catch (err) { clearInterval(pollTimer); document.getElementById('jobmsg').textContent = err.message; return; }
@@ -248,6 +248,8 @@ function job(id) {
     const steps = order.map(n => j.steps.find(s => s.step === n) || {step: n, status: 'pending', detail: ''}).concat(j.steps.filter(s => !order.includes(s.step)));
     document.getElementById('steps').innerHTML = steps.map(s => `<li class="${s.status}"><span class="ico">${{ok: '✓', error: '!', running: '◌', pending: '·'}[s.status] || '·'}</span>
       <div><strong>${esc(isCh && s.step === 'canal' ? 'Videos del canal' : STEP_LABEL[s.step] || s.step)}</strong><small>${esc(s.detail || '')}</small></div></li>`).join('');
+    const done = steps.filter(s => s.status === 'ok' || s.status === 'error').length + steps.filter(s => s.status === 'running').length * 0.5;
+    document.getElementById('jobbar').style.width = Math.max(3, Math.round(done / steps.length * 100)) + '%';
     if (j.status === 'done') { clearInterval(pollTimer); location.hash = (isCh ? '#/c/' : '#/r/') + j.report; }
     if (j.status === 'error') {
       clearInterval(pollTimer);
@@ -358,9 +360,8 @@ function abDetected(r, S, id) {
   const thRow = t => t?.metrics ? metricRows([['Brillo', t.metrics.brightness], ['Contraste a tamaño chico', t.metrics.contrast_small],
     ['Colorido', t.metrics.colorfulness], ['Detalle / desorden', t.metrics.edge_density]]) : '';
   return `<div class="card"><h2>Prueba A/B/C activa: ${variants.length} variantes</h2>
-    <p>Lupa visitó la búsqueda ${m.found} veces como un espectador anónimo distinto y anotó qué versión le tocó.
-    <b>Quién va ganando no se puede ver desde afuera:</b> YouTube elige por proporción de tiempo de reproducción y el resultado
-    solo aparece en YouTube Studio → el video → Probar y comparar. Las veces que apareció cada variante reflejan el reparto, no el rendimiento.</p></div>
+    <div class="facts"><span>${ic('search')} Buscado ${m.found} veces como espectadores distintos</span>
+      <span>${ic('lock')} Quién gana solo se ve en YouTube Studio → Probar y comparar</span></div></div>
     <div class="variants">${variants.map(v => `<div class="card variant"><div class="vhead"><span class="vletter">${esc(v.letter)}</span><small class="muted">vista ${v.count} de ${m.found} veces</small></div>
       ${v.thumb?.file ? `<img class="wide" src="/files/${id}/variants/${esc(v.thumb.file)}" alt="Miniatura ${esc(v.thumb.letter)}">` : ''}
       <h3>${esc(v.title?.title || '')}</h3>${v.title ? tRow(v.title) : ''}${thRow(v.thumb)}
@@ -369,10 +370,10 @@ function abDetected(r, S, id) {
         <div class="exs">${v.title.similar.items.map(x => exCard(x, x.shared?.length ? `<small class="muted">en común: ${esc(x.shared.join(', '))}</small>` : '')).join('')}</div>` : ''}
     </div>`).join('')}</div>
     ${extraThumbs.length ? `<div class="card"><h2>Miniaturas en prueba</h2><div class="variants">${extraThumbs.map(t => `<div><b>${esc(t.letter)}</b> <small class="muted">${t.count} veces</small>${t.file ? `<img class="wide" src="/files/${id}/variants/${esc(t.file)}" alt="">` : ''}${thRow(t)}</div>`).join('')}</div></div>` : ''}
-    <div class="card"><h2>${ic('info')} Cómo leerla</h2><ul class="plain">
+    <details class="card fold"><summary><h2 class="sec2">${ic('info')} Cómo leerla</h2></summary><ul class="plain">
       <li>Cada variante es una hipótesis distinta: ${esc((m.title_differences || []).join(' · '))}.</li>
       <li>«Títulos parecidos en el tema» muestra cómo rinden videos del mismo nicho con palabras en común: es una pista de qué ángulo ya funciona, no una predicción.</li>
-      <li>Para ver el resultado: YouTube Studio → Contenido → el video → Probar y comparar. Si conectás tu cuenta de Google en <a href="#/canales">Mis canales</a>, Lupa suma tus datos privados (retención, tráfico) al informe.</li></ul></div>`;
+      <li>Para ver el resultado: YouTube Studio → Contenido → el video → Probar y comparar. Si conectás tu cuenta de Google en <a href="#/canales">Mis canales</a>, Lupa suma tus datos privados (retención, tráfico) al informe.</li></ul></details>`;
 }
 
 function tabExamples(r, S, id) {
@@ -380,8 +381,7 @@ function tabExamples(r, S, id) {
   if (ref.error) return `<div class="card"><p class="warn">No se pudieron armar los ejemplos: ${esc(ref.error)}</p></div>`;
   const withProof = [...r.recommendations, ...r.strengths].filter(x => x.proof);
   return `<div class="card"><h2>${ic('star')} Videos del mismo tema que funcionan</h2>
-    <p class="muted small">${ref.n_search || 0} videos de búsquedas del mismo tema y ${ref.n_channel || 0} del canal. Rendimiento = vistas por día frente a la mediana
-    del tema (o vistas frente a la mediana del canal). Es una comparación con datos públicos: el tema y el canal pesan más que cualquier regla.</p>
+    <p class="muted small">${ref.n_search || 0} del tema y ${ref.n_channel || 0} del canal · × = veces la mediana</p>
     <div class="exs">${(ref.top_topic || []).map(x => exCard(x)).join('') || '<p class="muted">Sin datos.</p>'}</div>
     ${ref.top_channel?.length ? `<h3>Los que mejor le fueron al canal</h3><div class="exs">${ref.top_channel.map(x => exCard(x)).join('')}</div>` : ''}</div>
     <div class="card"><h2>${ic('list')} Cada consejo, con ejemplos</h2>${withProof.length ? `<ol class="recs">${withProof.map(recItem).join('')}</ol>` : '<p class="muted">Ningún consejo de este informe tiene una regla comparable.</p>'}</div>`;
@@ -479,10 +479,9 @@ function tabSummary(r, S, id) {
         ${kpi('check', r.strengths.length, 'fortalezas', 'good')}</div></div></section>
   ${top.length ? `<h2 class="sec">${ic('target')} Hacé esto primero</h2><div class="bigrecs">${top.map((x, i) => bigRec(x, i)).join('')}</div>`
     : `<h2 class="sec">${ic('check')} Nada urgente</h2>`}
-  <h2 class="sec">${ic('bars')} Puntaje por área <small>tocá un área para ver el detalle</small></h2>
+  <h2 class="sec">${ic('bars')} Puntaje por área <small>10 = sin problemas · tocá un área para ver el detalle</small></h2>
   <div class="areas">${AREAS.map(a => `<a class="atile ${scoreClass(sc[a])}" href="#/r/${id}/${AREA_TAB[a] || 'resumen'}">${ic(AREA_ICON[a] || 'info')}<b>${sc[a] ?? '–'}</b><span>${esc(a)}</span>
     <div class="bar"><i class="${scoreClass(sc[a])}" data-w="${(sc[a] ?? 0) * 10}"></i></div></a>`).join('')}</div>
-  <p class="muted small">10 = sin señales de problema. Es una rúbrica editorial, no una probabilidad de éxito.</p>
   ${rest.length ? `<div class="cols2">
     ${restEdit.length ? `<div class="card"><h2 class="sec2">${ic('type')} Cambialo hoy <small>sin reeditar</small></h2><ol class="recs">${restEdit.map(recItem).join('')}</ol></div>` : ''}
     ${restNext.length ? `<div class="card"><h2 class="sec2">${ic('play')} Para la edición o el próximo video</h2><ol class="recs">${restNext.map(recItem).join('')}</ol></div>` : ''}</div>` : ''}
@@ -495,7 +494,7 @@ function tabSummary(r, S, id) {
       tocá <b>Pedido para Claude</b> arriba y pegalo en un chat con la skill instalada.</p></details>`;
 }
 
-function metricRows(rows) { return `<table class="kv">${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join('')}</table>`; }
+function metricRows(rows) { return `<div class="mgrid">${rows.map(([k, v]) => `<div class="mt"><b>${v}</b><span>${esc(k)}</span></div>`).join('')}</div>`; }
 
 function tabThumb(r, S, id) {
   const m = S.miniatura.metrics;
@@ -529,7 +528,7 @@ function tabTitle(r, S) {
       ['Palabra clave en el título', t.keyword_in_title == null ? 'n/d' : t.keyword_in_title ? 'sí' : 'no'],
       ...(t.competitor_title_len_median != null ? [['Competencia: largo mediano', t.competitor_title_len_median], ['Similitud máx. con un competidor', t.max_similarity_to_competitor]] : [])])}
     <ol class="recs">${S.titulo.flags.map(recItem).join('')}</ol>
-    <h3>Palabras clave candidatas</h3><ul class="plain">${(r.keyword_candidates || []).map(([s, k]) => `<li>${esc(k)} <small class="muted">${s}</small></li>`).join('') || '<li class="muted">—</li>'}</ul>
+    <h3>Palabras clave candidatas</h3><div class="tags">${(r.keyword_candidates || []).map(([, k]) => `<span>${esc(k)}</span>`).join('') || '<span class="muted">—</span>'}</div>
     <button class="ghost" id="kwmore">Buscar ideas de palabras clave</button></div>
     <div class="card"><h2>${ic('align')} Descripción y capítulos</h2><blockquote>${esc(d.first_150 || '(vacía)')}</blockquote>
     ${metricRows([['Caracteres', d.chars], ['Enlaces', `${d.links} ${d.link_domains?.length ? '<small class="muted">' + esc(d.link_domains.join(', ')) + '</small>' : ''}`],
@@ -785,7 +784,7 @@ async function channelReport(crid) {
   render(`<section class="chero">
     ${ring(m.score, 'de 10')}
     <div class="rinfo"><p class="eyebrow">${ic('tv')} Análisis de canal</p><h1>${esc(ch.title || 'Canal')}</h1>
-      <p class="meta">${ch.subscribers ? `<span>${ic('users')} ${compact(ch.subscribers)} suscriptores</span>` : ''}<span>${ic('play')} ${m.n || 0} videos revisados</span>
+      <p class="meta">${ch.subscribers ? `<span>${ic('users')} ${compact(ch.subscribers)} suscriptores</span>` : ''}<span>${ic('play')} ${m.n || 0} ${m.n_shorts ? 'videos' : 'videos largos'}</span>
         <span>${ic('cal')} ${r.generated_at ? new Date(r.generated_at).toLocaleDateString('es-AR') : ''}</span></p>
       ${verdict ? `<h2 class="verdict2 ${scoreClass(m.score)}">${verdict}</h2>` : ''}
       <div class="toolbar"><a class="tbtn" href="https://www.youtube.com/channel/${esc(ch.id || '')}" target="_blank" rel="noreferrer">${ic('ext')}<span>YouTube</span></a>
@@ -805,9 +804,9 @@ async function channelReport(crid) {
   ${(m.top || []).length ? `<h2 class="sec">${ic('star')} Tus éxitos <small>cuántas veces la mediana del canal</small></h2><div class="hits">${m.top.map(x => vcard(x, 'good')).join('')}</div>` : ''}
   ${pats.length ? `<h2 class="sec">${ic('bars')} Qué funciona en tu canal</h2><div class="pats">${pats.map(pattern).join('')}</div>` : ''}
   <div class="cols2">
-    ${(m.durations || []).length > 1 ? `<div class="card"><h2 class="sec2">${ic('clock')} Duración</h2><p class="muted small">Vistas medianas según el largo del video.</p>
+    ${(m.durations || []).length > 1 ? `<div class="card"><h2 class="sec2">${ic('clock')} Duración <small>vistas medianas</small></h2>
       ${hbars(m.durations.map(d => ({label: d.label, value: d.median_views, note: d.n + ' videos'})))}</div>` : ''}
-    ${(m.weekdays || []).length > 1 ? `<div class="card"><h2 class="sec2">${ic('cal')} Día de publicación</h2><p class="muted small">Vistas medianas según el día en que salió.</p>
+    ${(m.weekdays || []).length > 1 ? `<div class="card"><h2 class="sec2">${ic('cal')} Día de publicación <small>vistas medianas</small></h2>
       ${hbars(m.weekdays.map(d => ({label: d.day, value: d.median_views, note: d.n + ' videos'})))}</div>` : ''}
   </div>
   ${tp.brightness ? `<h2 class="sec">${ic('image')} Miniaturas: éxitos frente a los que menos rinden</h2>
@@ -826,7 +825,7 @@ async function channelReport(crid) {
     try { const j = await api('/api/analyze', {url: 'https://www.youtube.com/watch?v=' + b.dataset.an}); location.hash = '#/job/' + j.id; } catch (err) { toast(err.message, true); }
   });
   document.getElementById('credo').onclick = async () => {
-    try { const j = await api('/api/channel', {channel: ch.id, limit: m.n || 50}); location.hash = '#/job/' + j.id; } catch (err) { toast(err.message, true); }
+    try { const j = await api('/api/channel', {channel: ch.id, limit: m.n || 50, shorts: !!ch.include_shorts}); location.hash = '#/job/' + j.id; } catch (err) { toast(err.message, true); }
   };
   const del = document.getElementById('cdel');
   del.onclick = async () => {

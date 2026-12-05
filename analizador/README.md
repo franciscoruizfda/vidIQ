@@ -32,7 +32,7 @@ una infografía: puntaje, cifras grandes con íconos, «Hacé esto primero» con
 plegado en «Por qué».
 
 - **Un video**: pegás el enlace; obtiene datos, miniatura, transcripción, videos del canal y competencia de la búsqueda.
-- **Un canal**: pegás el enlace o el @ del canal (sin ningún video). Revisa sus últimos 30, 50 o 100 videos y muestra
+- **Un canal**: pegás el enlace o el @ del canal (sin ningún video). Revisa sus últimos 30, 50 o 100 videos largos (los Shorts solo si marcás «Incluir Shorts») y muestra
   ritmo de subida, tendencia, sus éxitos (cuántas veces la mediana), qué patrones de título y miniatura rinden más
   en ese canal, la duración y el día que mejor le van, y miniaturas de éxitos frente a las que menos rinden.
 - **Palabras clave**: autocompletado de YouTube expandido, ordenado por cuántas veces aparece cada frase.
@@ -55,6 +55,9 @@ plegado en «Por qué».
   Cloud (los pasos están en Ajustes). Aparecen tu canal y las cuentas de marca que administrás; un permiso de
   editor dado desde YouTube Studio no da acceso por la API.
 - **Ajustes**: API key de YouTube Data (opcional) y cliente OAuth de Google.
+
+Los títulos se piden en español (`LUPA_LANG`, por defecto `es`): muchos creadores cargan traducciones de sus títulos
+y YouTube mostraba la versión en inglés.
 
 ## Datos y privacidad
 

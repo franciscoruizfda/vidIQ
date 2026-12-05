@@ -403,3 +403,109 @@ h2.sec2 .ic { color: var(--accent2); }
 .tabs a { padding: .55rem .6rem; font-size: .93rem; }
 .bar .base { background: #6b7a90; }
 .hits { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+
+/* ================= tema v2: más profundidad, menos ruido ================= */
+:root {
+  --bg: #0a0c11; --panel: #12151d; --panel2: #191d27; --line: #242a37; --text: #eef0f5; --muted: #8f98aa;
+  --accent: #ff5a3c; --accent2: #ffb23c; --grad: linear-gradient(135deg, #ff5a3c 0%, #ff8a3c 55%, #ffb23c 100%);
+  --radius: 16px; --shadow: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 12px 32px rgba(0, 0, 0, .28);
+}
+body { font-family: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; font-feature-settings: "tnum" 1;
+  background: radial-gradient(1100px 520px at 50% -260px, rgba(255, 90, 60, .17), transparent 70%),
+              radial-gradient(900px 600px at 110% 10%, rgba(90, 169, 255, .06), transparent 60%), var(--bg);
+  background-attachment: fixed; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, .kpi b, .ring b, .patx, .atile b { letter-spacing: -.02em; }
+.top { background: rgba(10, 12, 17, .78); border-bottom-color: rgba(255, 255, 255, .06); }
+.logo { display: inline-grid; place-items: center; width: 1.7rem; height: 1.7rem; border-radius: 9px; background: var(--grad); color: #fff; font-size: 1rem;
+  box-shadow: 0 4px 14px rgba(255, 90, 60, .35); align-self: center; }
+.top nav a.active { background: rgba(255, 255, 255, .07); }
+.card { background: linear-gradient(180deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, 0) 40%), var(--panel); border-color: rgba(255, 255, 255, .06);
+  box-shadow: var(--shadow); border-radius: var(--radius); }
+button, .button { background: var(--grad); box-shadow: 0 6px 18px rgba(255, 90, 60, .28); border-radius: 12px; }
+button.ghost, .button.ghost, .tbtn { background: rgba(255, 255, 255, .04); box-shadow: none; border-color: rgba(255, 255, 255, .08); }
+.tbtn:hover { background: rgba(255, 255, 255, .08); }
+input, select, textarea { background: rgba(255, 255, 255, .035); border-color: rgba(255, 255, 255, .09); border-radius: 12px; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent2); box-shadow: 0 0 0 4px rgba(255, 178, 60, .15); }
+.go { background: rgba(255, 255, 255, .03); border: 1px solid rgba(255, 255, 255, .07); border-radius: 18px; padding: .5rem; box-shadow: var(--shadow); }
+.go input { border-color: transparent; background: transparent; }
+.go input:focus { box-shadow: none; border-color: transparent; }
+.go select { background-color: var(--panel2); }
+
+/* portada */
+.hero { padding: 3rem 0 1rem; }
+.hero h1 { font-size: 2.8rem; line-height: 1.1; background: linear-gradient(180deg, #fff 30%, #ffc9b8); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hero > p { font-size: 1.05rem; }
+.modes { background: rgba(255, 255, 255, .03); border-color: rgba(255, 255, 255, .07); }
+.modes a.on { background: var(--grad); box-shadow: 0 6px 18px rgba(255, 90, 60, .3); }
+.chips:empty { display: none; }
+.hist { transition: transform .15s, border-color .15s; padding: .8rem; }
+.hist:hover { transform: translateY(-2px); }
+.hist img, .hist .noimg { width: 150px; border-radius: 10px; }
+
+/* íconos con fondo (insignias) */
+.kpi .ic, h2.sec > .ic, .bigrec > .ic, .good1 > .ic, .jobhead > .ic, .atile .ic {
+  box-sizing: content-box; padding: .42rem; border-radius: 11px; background: rgba(255, 178, 60, .12); color: var(--accent2); }
+h2.sec > .ic { width: 1.15em; height: 1.15em; background: rgba(255, 90, 60, .14); color: var(--accent); }
+.kpi .ic { width: 1.35rem; height: 1.35rem; }
+.kpi.good .ic, .good1 > .ic { background: rgba(51, 194, 127, .13); color: var(--good); }
+.kpi.bad .ic { background: rgba(255, 90, 90, .13); color: var(--bad); }
+.kpi.mid .ic { background: rgba(240, 180, 41, .13); color: var(--mid); }
+.atile .ic { width: 1.1rem; height: 1.1rem; background: rgba(255, 255, 255, .05); color: var(--muted); }
+.kpi { background: rgba(255, 255, 255, .03); border-color: rgba(255, 255, 255, .07); border-radius: 14px; padding: .75rem .9rem; }
+h2.sec { font-size: 1.55rem; margin-top: 2.4rem; }
+
+/* anillo */
+.ring { width: 140px; height: 140px; filter: drop-shadow(0 8px 24px rgba(0, 0, 0, .35)); }
+.ring > div { width: 112px; height: 112px; background: radial-gradient(circle at 50% 35%, #1c2130, var(--panel)); }
+.ring b { font-size: 2.5rem; }
+.sumhero, .chero { background: linear-gradient(120deg, rgba(255, 90, 60, .08), rgba(255, 178, 60, .03) 45%, transparent 70%), var(--panel);
+  border: 1px solid rgba(255, 255, 255, .06); border-radius: 20px; padding: 1.4rem 1.6rem; box-shadow: var(--shadow); }
+.rhead { background: linear-gradient(120deg, rgba(255, 90, 60, .06), transparent 60%), var(--panel); border: 1px solid rgba(255, 255, 255, .06);
+  border-radius: 20px; padding: 1.2rem; box-shadow: var(--shadow); }
+.rthumb { border-radius: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .4); }
+
+/* pestañas como píldoras */
+.tabs { border-bottom: 0; gap: .3rem; background: rgba(255, 255, 255, .025); border: 1px solid rgba(255, 255, 255, .06); border-radius: 14px; padding: .3rem; margin: 1rem 0 1.2rem; }
+.tabs a { border-bottom: 0; border-radius: 10px; padding: .45rem .7rem; }
+.tabs a.active { background: rgba(255, 255, 255, .08); color: var(--text); }
+.tabs a.active .ic { color: var(--accent); }
+.abbanner { border-radius: 14px; }
+
+/* recomendaciones */
+.bigrec { background: linear-gradient(180deg, rgba(255, 255, 255, .03), transparent 50%), var(--panel); box-shadow: var(--shadow); border-color: rgba(255, 255, 255, .06); border-top-width: 3px; }
+.bignum { font-size: 3rem; color: rgba(255, 255, 255, .06); }
+.rec { background: rgba(255, 255, 255, .025); border-radius: 0 12px 12px 0; }
+.atile { background: rgba(255, 255, 255, .025); border-color: rgba(255, 255, 255, .06); transition: transform .15s, border-color .15s; }
+.atile:hover { transform: translateY(-2px); }
+.pat, .kwt { box-shadow: var(--shadow); border-color: rgba(255, 255, 255, .06); }
+.patx { background: linear-gradient(180deg, #5ef0a8, var(--good)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.himg img { box-shadow: 0 6px 18px rgba(0, 0, 0, .35); transition: transform .15s; }
+.hit:hover .himg img { transform: scale(1.02); }
+
+/* cifras en mosaico (antes tablas) */
+.mgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .5rem; margin: .6rem 0 .9rem; }
+.mt { background: rgba(255, 255, 255, .03); border: 1px solid rgba(255, 255, 255, .06); border-radius: 12px; padding: .6rem .75rem; display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
+.mt b { font-size: 1.15rem; line-height: 1.25; overflow-wrap: anywhere; }
+.mt b small { display: block; font-size: .72rem; font-weight: 400; }
+.mt span { font-size: .76rem; color: var(--muted); line-height: 1.25; }
+.facts { display: flex; flex-wrap: wrap; gap: .5rem; }
+.facts span { display: inline-flex; gap: .4rem; align-items: center; background: rgba(255, 255, 255, .04); border-radius: 999px; padding: .3rem .8rem; font-size: .88rem; }
+.facts .ic { color: var(--accent2); }
+
+/* progreso */
+.jobhead { display: flex; gap: 1rem; align-items: center; }
+.jobhead h1 { margin: 0; }
+.jobhead p { margin: .1rem 0 0; }
+.progress { height: 8px; border-radius: 99px; background: rgba(255, 255, 255, .06); overflow: hidden; margin: 1.1rem 0 .4rem; }
+.progress i { display: block; height: 100%; background: var(--grad); border-radius: 99px; transition: width .6s ease; }
+.ic.pulse { animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .45; transform: scale(.94); } }
+.steps li { border-bottom-color: rgba(255, 255, 255, .05); }
+.steps .ok .ico { background: rgba(51, 194, 127, .14); }
+@media (prefers-reduced-motion: reduce) { .ic.pulse, .steps .running .ico { animation: none; } .hist, .atile, .himg img { transition: none; } }
+@media (max-width: 860px) { .hero h1 { font-size: 2rem; } .sumhero, .chero, .rhead { padding: 1rem; } }
+.chips { flex-direction: column; align-items: center; }
+.tabs { flex-wrap: wrap; overflow: visible; }
+.areas { margin-bottom: 1.2rem; }
+#kwmore { margin-top: .8rem; }
+.pats + .cols2, .hits + .cols2 { margin-top: 1rem; }

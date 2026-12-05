@@ -20,6 +20,9 @@ import urllib.request
 
 API = 'https://www.googleapis.com/youtube/v3/'
 UA = 'Mozilla/5.0 (compatible; video-strategist-skill/1.0)'
+# Idioma de títulos y descripciones. Muchos creadores cargan traducciones de sus títulos y YouTube muestra la del
+# idioma de quien mira; yt-dlp pide inglés si no se le indica otro. Con esto se ven como en YouTube en español.
+META_LANG = os.environ.get('LUPA_LANG') or 'es'
 
 
 class FetchError(Exception):
@@ -351,13 +354,17 @@ def ytdlp_available():
         return 'cli' if shutil.which('yt-dlp') else None
 
 
-def ytdlp_info(url, flat=False):
+def ytdlp_info(url, flat=False, approx_dates=False):
+    """approx_dates: en listas planas de canal, pedir la fecha aproximada («hace 3 semanas») sin abrir cada video."""
     mode = ytdlp_available()
     if not mode:
         raise FetchError('yt-dlp no está instalado (pip install yt-dlp)')
+    xargs = {'youtube': {'lang': [META_LANG]}}
+    if approx_dates:
+        xargs['youtubetab'] = {'approximate_date': ['']}
     if mode == 'module':
         import yt_dlp
-        opts = {'quiet': True, 'no_warnings': True, 'skip_download': True}
+        opts = {'quiet': True, 'no_warnings': True, 'skip_download': True, 'extractor_args': xargs}
         if flat:
             opts['extract_flat'] = 'in_playlist'
         try:
@@ -365,7 +372,8 @@ def ytdlp_info(url, flat=False):
                 return ydl.sanitize_info(ydl.extract_info(url, download=False))
         except Exception as exc:  # yt-dlp lanza tipos propios
             raise FetchError(f'yt-dlp no pudo leer {url}: {str(exc)[:200]}') from None
-    cmd = ['yt-dlp', '-J', '--skip-download', '--no-warnings'] + (['--flat-playlist'] if flat else []) + [url]
+    cmd = ['yt-dlp', '-J', '--skip-download', '--no-warnings', '--extractor-args', f'youtube:lang={META_LANG}']
+    cmd += (['--flat-playlist'] if flat else []) + (['--extractor-args', 'youtubetab:approximate_date'] if approx_dates else []) + [url]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     except subprocess.TimeoutExpired:
@@ -606,14 +614,15 @@ def fetch_channel_videos(ref, limit=50, include_shorts=False):
         ch = ch[0]
         uploads = ch['contentDetails']['relatedPlaylists']['uploads']
         ids, token = [], None
-        while len(ids) < limit:
+        want = limit if include_shorts else min(limit * 3, 300)  # los Shorts se descartan después
+        while len(ids) < want:
             page = api('playlistItems', part='contentDetails', playlistId=uploads, maxResults=50,
                        **({'pageToken': token} if token else {}))
             ids += [i['contentDetails']['videoId'] for i in page.get('items', [])]
             token = page.get('nextPageToken')
             if not token:
                 break
-        videos = api_videos(ids[:limit])
+        videos = api_videos(ids[:want])
         stats = ch.get('statistics', {})
         meta = {'id': ch['id'], 'title': ch['snippet'].get('title'), 'handle': ch['snippet'].get('customUrl'),
                 'description': ch['snippet'].get('description'), 'created_at': ch['snippet'].get('publishedAt'),
@@ -623,12 +632,25 @@ def fetch_channel_videos(ref, limit=50, include_shorts=False):
                 'source': 'youtube-data-api'}
         if not include_shorts:
             videos = [v for v in videos if (v['duration_s'] or 0) > 180 or v['duration_s'] is None]
-        return meta, videos
+        return meta, videos[:limit]
     base = {'id': f'https://www.youtube.com/channel/{value}', 'handle': f'https://www.youtube.com/{value}',
             'user': f'https://www.youtube.com/user/{value}', 'url': value}[kind]
-    info = ytdlp_info(base.rstrip('/') + '/videos', flat=True)
-    entries = [e for e in info.get('entries') or [] if e.get('id')][:limit]
+    # la pestaña «Videos» ya deja afuera los Shorts; la de Shorts solo se suma si se pide
+    info = ytdlp_info(base.rstrip('/') + '/videos', flat=True, approx_dates=True)
+    entries = [e for e in info.get('entries') or [] if e.get('id')][:limit + 20]
+    if include_shorts:
+        try:
+            short = ytdlp_info(base.rstrip('/') + '/shorts', flat=True, approx_dates=True)
+            entries += [e for e in short.get('entries') or [] if e.get('id')][:limit]
+        except FetchError:
+            pass
     videos = [flat_entry(e) for e in entries]
+    for v in videos:
+        v['date_approx'] = bool(v['published_at'])
+    if not include_shorts:
+        videos = [v for v in videos if v['duration_s'] is None or v['duration_s'] > 180]
+    videos.sort(key=lambda v: v['published_at'] or '', reverse=True)
+    videos = videos[:limit]
     meta = {'id': info.get('channel_id'), 'title': info.get('channel') or info.get('title'),
             'handle': info.get('uploader_id'), 'description': info.get('description'),
             'subscribers': info.get('channel_follower_count'), 'source': 'yt-dlp (lista plana)'}

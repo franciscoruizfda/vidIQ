@@ -308,5 +308,44 @@ class ChannelAnalysisTest(unittest.TestCase):
             shutil.rmtree(d)
 
 
+class ChannelFetchTest(unittest.TestCase):
+    def test_long_only_spanish_titles_and_approx_dates(self):
+        calls = []
+
+        def fake_info(url, flat=False, approx_dates=False):
+            calls.append((url, flat, approx_dates))
+            ents = [{'id': f'a{i:010d}', 'title': f'Video {i}', 'duration': 60 if i % 4 == 0 else 900, 'view_count': 100 + i,
+                     'timestamp': 1_760_000_000 - i * 86400} for i in range(40)]
+            return {'channel_id': 'UC' + 'y' * 22, 'channel': 'Canal', 'entries': ents}
+        old_info, old_api = ytlib.ytdlp_info, ytlib.api_ready
+        ytlib.ytdlp_info, ytlib.api_ready = fake_info, lambda: False
+        try:
+            meta, vids = ytlib.fetch_channel_videos('@canal', 20)
+        finally:
+            ytlib.ytdlp_info, ytlib.api_ready = old_info, old_api
+        self.assertEqual(len(vids), 20)
+        self.assertTrue(all(v['duration_s'] > 180 for v in vids))
+        self.assertTrue(all(v['date_approx'] for v in vids))
+        self.assertEqual(calls, [('https://www.youtube.com/@canal/videos', True, True)])
+
+    def test_ytdlp_cli_asks_spanish_metadata(self):
+        seen = {}
+
+        class Out:
+            returncode, stdout, stderr = 0, '{}', ''
+
+        def fake_run(cmd, **kw):
+            seen['cmd'] = cmd
+            return Out()
+        old_avail, old_run = ytlib.ytdlp_available, ytlib.subprocess.run
+        ytlib.ytdlp_available, ytlib.subprocess.run = (lambda: 'cli'), fake_run
+        try:
+            ytlib.ytdlp_info('https://www.youtube.com/@c/videos', flat=True, approx_dates=True)
+        finally:
+            ytlib.ytdlp_available, ytlib.subprocess.run = old_avail, old_run
+        self.assertIn(f'youtube:lang={ytlib.META_LANG}', seen['cmd'])
+        self.assertIn('youtubetab:approximate_date', seen['cmd'])
+
+
 if __name__ == '__main__':
     unittest.main()

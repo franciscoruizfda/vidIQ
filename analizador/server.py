@@ -243,7 +243,8 @@ class Lupa:
                 job['status'] = 'running'
                 tmp = self.channel_reports / f'tmp-{jid}'
                 try:
-                    res = analyze_channel.run(ref, str(tmp), int(body.get('limit') or 50), progress)
+                    res = analyze_channel.run(ref, str(tmp), max(5, min(int(body.get('limit') or 50), 200)), progress,
+                                             include_shorts=bool(body.get('shorts')))
                     cid = res['channel'].get('id') or ''
                     if not re.fullmatch(r'UC[\w-]{22}', cid):
                         raise ytlib.FetchError('No se pudo identificar el canal.')

@@ -44,9 +44,9 @@ def _age(v):
 
 # ---------------------------------------------------------------- obtención
 
-def enrich(videos, n=50, workers=4):
-    """La lista plana de yt-dlp no trae fecha: completarla (y likes/comentarios) video por video."""
-    todo = [v for v in videos[:n] if v.get('id') and not v.get('published_at')]
+def enrich(videos, n=30, workers=6):
+    """La lista plana trae fecha aproximada o ninguna: completar la exacta (y likes/comentarios) de los más recientes."""
+    todo = [v for v in videos[:n] if v.get('id') and (not v.get('published_at') or v.get('date_approx'))]
     if not todo or not ytlib.ytdlp_available():
         return 0
 
@@ -62,11 +62,13 @@ def enrich(videos, n=50, workers=4):
                 for k in ('published_at', 'likes', 'comments', 'tags', 'duration_s', 'views'):
                     if full.get(k) not in (None, '', []):
                         v[k] = full[k]
+                if full.get('published_at'):
+                    v['date_approx'] = False
                 done += 1
     return done
 
 
-def fetch_thumbs(folder, videos, n=40):
+def fetch_thumbs(folder, videos, n=100):
     tdir = os.path.join(folder, 'thumbs')
     os.makedirs(tdir, exist_ok=True)
 
@@ -83,22 +85,23 @@ def fetch_thumbs(folder, videos, n=40):
         list(pool.map(get, videos[:n]))
 
 
-def run(ref, out, limit=50, progress=None):
-    """Descarga y analiza. progress(paso, estado, detalle)."""
+def run(ref, out, limit=50, progress=None, include_shorts=False):
+    """Descarga y analiza. progress(paso, estado, detalle). Por defecto solo videos largos (sin Shorts)."""
     def say(step, state, detail=''):
         if progress:
             progress(step, state, detail)
     os.makedirs(out, exist_ok=True)
     say('canal', 'running', 'Leyendo la lista de videos…')
-    meta, videos = ytlib.fetch_channel_videos(ref, limit, include_shorts=True)
+    meta, videos = ytlib.fetch_channel_videos(ref, limit, include_shorts=include_shorts)
     if not videos:
-        raise ytlib.FetchError('El canal no tiene videos públicos.')
-    say('canal', 'ok', f"{meta.get('title') or 'canal'}: {len(videos)} videos")
-    missing = sum(1 for v in videos if not v.get('published_at'))
+        raise ytlib.FetchError('El canal no tiene videos largos públicos.' if not include_shorts else 'El canal no tiene videos públicos.')
+    meta['include_shorts'] = include_shorts
+    say('canal', 'ok', f"{meta.get('title') or 'canal'}: {len(videos)} videos{'' if include_shorts else ' largos'}")
+    missing = sum(1 for v in videos[:30] if not v.get('published_at') or v.get('date_approx'))
     if missing:
-        say('fechas', 'running', f'Completando fecha de {missing} videos…')
-        n = enrich(videos, limit)
-        say('fechas', 'ok', f'{n} videos con fecha')
+        say('fechas', 'running', f'Fecha exacta de los {missing} más recientes…')
+        n = enrich(videos)
+        say('fechas', 'ok', f'{n} videos con fecha exacta')
     ytlib.save_json(os.path.join(out, 'channel.json'), {'channel': meta, 'videos': videos,
                                                        'fetched_at': ytlib.now_utc().isoformat(timespec='seconds')})
     say('miniaturas', 'running', 'Descargando miniaturas…')
@@ -228,9 +231,10 @@ def build(folder):
         m['shorts_vs_long'] = round(m['median_views_shorts'] / m['median_views_long'], 2)
 
     # ---- día de publicación
-    if len(dated) >= 12:
+    exact = [v for v in dated if not v.get('date_approx')]
+    if len(exact) >= 12:
         days = {}
-        for v in dated:
+        for v in exact:
             if v.get('views') is not None:
                 days.setdefault(ytlib.parse_date(v['published_at']).weekday(), []).append(v['views'])
         m['weekdays'] = [{'day': WEEKDAYS[d], 'n': len(vs), 'median_views': median(vs)} for d, vs in sorted(days.items())]
@@ -310,7 +314,7 @@ def fmt(n):
 def render(res):
     m, ch = res['metrics'], res['channel']
     L = [f"# Canal: {ch.get('title') or ''}", '',
-         f"- {fmt(ch.get('subscribers'))} suscriptores · {m['n']} videos analizados ({m['n_long']} largos, {m['n_shorts']} Shorts)",
+         f"- {fmt(ch.get('subscribers'))} suscriptores · {m['n']} videos analizados" + (f" ({m['n_long']} largos, {m['n_shorts']} Shorts)" if m['n_shorts'] else ' (solo videos largos)'),
          f"- Mediana de vistas ({m['main_group']}): {fmt(m.get('median_views'))}"
          + (f" · {fmt(m.get('per_week_90d'))} videos por semana (90 días) · último hace {fmt(m.get('days_since_last'))} días"
             if m.get('days_since_last') is not None else ''), '']
@@ -341,13 +345,15 @@ def main():
     ap.add_argument('--out', default='analisis-canal')
     ap.add_argument('--limit', type=int, default=50)
     ap.add_argument('--rebuild', help='carpeta con channel.json')
+    ap.add_argument('--shorts', action='store_true', help='incluir también los Shorts')
     args = ap.parse_args()
     if args.rebuild:
         res = build(args.rebuild)
         save(args.rebuild, res)
     elif args.channel:
         try:
-            res = run(args.channel, args.out, args.limit, lambda s, st_, d: print(f'[{st_}] {s} {d}', file=sys.stderr))
+            res = run(args.channel, args.out, args.limit, lambda s, st_, d: print(f'[{st_}] {s} {d}', file=sys.stderr),
+                      include_shorts=args.shorts)
         except ytlib.FetchError as exc:
             sys.exit(f'ERROR: {exc}')
     else:
