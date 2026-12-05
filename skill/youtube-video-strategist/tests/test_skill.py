@@ -399,13 +399,17 @@ class SketchTextTest(unittest.TestCase):
         self.assertTrue(all(t.startswith('Dejé que la IA decidiera todo en Fortnite') for t in story))
         self.assertTrue(cn._is_story('Intente ganar la FNCS'))
         self.assertFalse(cn._is_story('final del Mundial'))
+        self.assertFalse(cn._is_story('Así se vivió el Mundial'))  # «Así…» es una crónica, no una historia propia
+        self.assertFalse(cn._good_phrase('Competir'))
+        self.assertFalse(cn._good_phrase('jugaron Queasy y su trío'))
+        self.assertTrue(cn._good_phrase('final del Mundial'))
         ev = cn._titles('final del Mundial', c)
         self.assertEqual(len(ev), 3)
         self.assertTrue(all(t.startswith('Final del Mundial') for t in ev))
         self.assertNotIn('ERRORES', ' '.join(ev))  # un evento no lleva fórmulas de guía
         a, b = cn._titles('configuración para mando', c, offset=0), cn._titles('configuración para mando', c, offset=2)
         self.assertFalse(set(a) & set(b) == set(a))  # tarjetas distintas, fórmulas distintas
-        self.assertEqual(cn._thumb_text(self.TITLES[1], '', set(), c), 'IA')
+        self.assertEqual(cn._thumb_text(self.TITLES[1], '', set(), c), 'IA DECIDIERA')
 
 
 class ChannelFetchTest(unittest.TestCase):
