@@ -994,10 +994,6 @@ async function channelReport(crid) {
     <div class="hits">${m.look_alikes.map(x => `<div class="hit"><a href="${esc(x.url)}" target="_blank" rel="noreferrer" class="himg"><img src="${th(x.id)}" alt="" loading="lazy">
       <span class="xbadge good">${xfmt(x.perf)}</span>${x.duration ? `<span class="dur">${esc(x.duration)}</span>` : ''}</a>
       <b>${esc(x.title)}</b><small class="muted">${ic('tv')} ${esc(x.channel || '')} · ${ic('eye')} ${compact(x.views)}</small></div>`).join('')}</div>` : ''}
-  ${(m.hit_phrases || []).length || m.title_len ? `<h2 class="sec">${ic('type')} Títulos de tus éxitos</h2><div class="card">
-    ${m.title_len ? `<div class="kpis">${kpi('type', Math.round(m.title_len.top), 'caracteres en los éxitos', 'good')}${kpi('type', Math.round(m.title_len.bottom), 'caracteres en los que menos rinden')}</div>` : ''}
-    ${(m.hit_phrases || []).length ? `<p class="muted small">Palabras que se repiten en los videos que mejor funcionan:</p><div class="tags big">${m.hit_phrases.map(p => `<span>${esc(Array.isArray(p) ? p[0] : p)}${Array.isArray(p) ? ` <small>×${p[1]}</small>` : ''}</span>`).join('')}</div>` : ''}</div>` : ''}
-  ${(r.strengths || []).length ? `<h2 class="sec">${ic('check')} Lo que ya funciona</h2><div class="goods">${r.strengths.map(x => `<div class="good1">${ic(AREA_ICON[x.area] || 'check')}<div><b>${esc(x.msg)}</b>${x.action ? `<p class="small">${esc(x.action)}</p>` : ''}</div></div>`).join('')}</div>` : ''}
   ${(m.bottom || []).length ? `<details class="card fold"><summary><h2 class="sec2">${ic('down')} Los que menos rindieron (${m.bottom.length})</h2></summary><div class="hits">${m.bottom.map(x => vcard(x, 'bad')).join('')}</div></details>` : ''}
   ${(r.observations || []).length ? `<details class="card fold"><summary><h2 class="sec2">${ic('info')} Para verificar (${r.observations.length})</h2></summary><ol class="recs">${r.observations.map(recItem).join('')}</ol></details>` : ''}`);
   $app.querySelectorAll('[data-an]').forEach(b => b.onclick = async () => {
