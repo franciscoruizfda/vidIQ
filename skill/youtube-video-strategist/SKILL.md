@@ -69,6 +69,8 @@ python3 scripts/analyze_video.py analisis/ID [--keyword "frase"] [--goal busqued
 ```
 Produce `analysis.json` (todas las cifras), `report.md` (informe base con tablero, recomendaciones priorizadas y métricas) y, si hay Pillow, `thumb_mobile.png`, `thumb_small.png`, `thumb_gray.png` y `comparison_grid.png`.
 
+Con competencia o videos del canal, cada recomendación que se puede medir trae `evidence_data`: cuántos videos comparables siguen el consejo, su mediana de rendimiento (vistas por día si hay fechas) frente a los que no, y los 3 mejores ejemplos con enlace. `analysis.json → evidence` agrega `patterns` (rasgos que más separan a los mejores de la muestra) y `winners` (videos similares que funcionaron, por vistas por suscriptor cuando se puede). Usalos para justificar cada consejo con ejemplos concretos; si la muestra contradice una regla general, decilo. Es correlación en una muestra chica (el tema, el canal y el momento pesan más), no causa. `search_videos.py --enrich N` (por defecto 15) completa fechas y suscriptores que la búsqueda plana no trae.
+
 **6. Lectura editorial (lo que los scripts no pueden hacer)**
 - **Mira** `thumbnail.jpg`, `thumb_mobile.png` y `comparison_grid.png`. Evalúa con [miniaturas.md](references/miniaturas.md).
 - **Lee** la transcripción completa (`transcript.json`) y evalúa apertura, estructura y cierre con [gancho-y-retencion.md](references/gancho-y-retencion.md).

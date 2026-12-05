@@ -553,3 +553,39 @@ def save_json(path, data):
 def load_json(path):
     with open(path, encoding='utf-8') as fh:
         return json.load(fh)
+
+
+# ---------------------------------------------------------------- enriquecer listas
+
+def enrich_videos(videos, n=15, workers=4):
+    """Completa fecha, suscriptores, likes, descripción y etiquetas de los primeros n videos.
+
+    Las búsquedas y listas de yt-dlp en modo plano no traen fecha ni suscriptores; sin fecha
+    no se puede normalizar por antigüedad. Con la API ya vienen completos y no hace nada.
+    Devuelve cuántos se completaron.
+    """
+    import concurrent.futures as cf
+    todo = [v for v in videos[:n] if v.get('id') and (not v.get('published_at') or v.get('channel_subscribers') is None)
+            and not str(v.get('source', '')).startswith('youtube-data-api')]
+    if not todo or not ytdlp_available():
+        return 0
+
+    def one(v):
+        try:
+            return v, from_ytdlp(ytdlp_info(f"https://www.youtube.com/watch?v={v['id']}"))
+        except FetchError:
+            return v, None
+    done = 0
+    with cf.ThreadPoolExecutor(max_workers=workers) as pool:
+        for v, full in pool.map(one, todo):
+            if not full:
+                continue
+            for k in ('published_at', 'channel_subscribers', 'likes', 'comments', 'tags', 'description', 'duration_s',
+                      'chapters', 'channel_id', 'channel_title', 'views', 'category'):
+                if full.get(k) not in (None, '', []):
+                    v[k] = full[k]
+            if not v.get('chapters'):
+                v['chapters'] = chapters_from_description(v.get('description') or '', v.get('duration_s'))
+            v['source'] = 'yt-dlp (detalle)'
+            done += 1
+    return done

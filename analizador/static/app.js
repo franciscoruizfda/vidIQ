@@ -131,7 +131,7 @@ function job(id) {
 
 // ---------------------------------------------------------------- informe
 const TABS = [['resumen', 'Resumen'], ['miniatura', 'Miniatura'], ['titulo', 'Título y SEO'], ['gancho', 'Gancho y ritmo'],
-  ['canal', 'Canal'], ['competencia', 'Competencia'], ['transcripcion', 'Transcripción']];
+  ['canal', 'Canal'], ['competencia', 'Competencia'], ['similares', 'Ejemplos que funcionaron'], ['transcripcion', 'Transcripción']];
 
 async function report(id, tab) {
   if (!current || current.id !== id) {
@@ -140,7 +140,7 @@ async function report(id, tab) {
   }
   const r = current, v = r.video, S = r.sections;
   const views = {resumen: tabSummary, miniatura: tabThumb, titulo: tabTitle, gancho: tabHook, canal: tabChannel,
-    competencia: tabComp, transcripcion: tabTranscript};
+    competencia: tabComp, similares: tabSimilar, transcripcion: tabTranscript};
   render(`<section class="rhead">
     ${r.files.includes('thumbnail.jpg') ? `<img class="rthumb" src="/files/${id}/thumbnail.jpg" alt="Miniatura">` : ''}
     <div><h1>${esc(v.title)}</h1>
@@ -178,7 +178,62 @@ async function report(id, tab) {
 function recItem(x) {
   return `<li class="rec ${x.level}"><div class="rtop"><span class="pill ${x.level}">${esc(x.level)}</span><span class="area">${esc(x.area)}</span>
     ${x.effort ? `<span class="muted">esfuerzo ${esc(x.effort)}</span>` : ''}</div><p>${esc(x.msg)}</p>${x.action ? `<p class="act">→ ${esc(x.action)}</p>` : ''}
-    ${x.evidence ? `<blockquote>${esc(String(x.evidence).slice(0, 260))}</blockquote>` : ''}</li>`;
+    ${x.evidence ? `<blockquote>${esc(String(x.evidence).slice(0, 260))}</blockquote>` : ''}
+    ${x.evidence_data ? evBlock(x.evidence_data) : ''}</li>`;
+}
+
+// ---------------------------------------------------------------- evidencia con ejemplos
+// miniatura: la descargada en el análisis si existe; si no, la de YouTube
+function thumbSrc(vid) {
+  const f = (current?.competitor_thumbs || []).find(n => n.endsWith('_' + vid + '.jpg'));
+  return f ? `/files/${current.id}/competitor_thumbs/${esc(f)}` : `https://i.ytimg.com/vi/${esc(vid)}/mqdefault.jpg`;
+}
+
+function perfText(e) {
+  const bits = [`${compact(e.views)} vistas`];
+  if (e.vpd != null) bits.push(`${compact(e.vpd)}/día`);
+  if (e.vps != null) bits.push(`${num(e.vps)} vistas por suscriptor`);
+  if (e.age_days != null) bits.push(e.age_days >= 365 ? `hace ${Math.round(e.age_days / 365)} a` : `hace ${e.age_days} d`);
+  return bits.join(' · ');
+}
+
+function exCard(e, extra) {
+  return `<a class="ex" href="${esc(e.url)}" target="_blank" rel="noreferrer"><img src="${thumbSrc(e.id)}" alt="" loading="lazy">
+    <span class="ext">${esc(e.title)}</span><span class="exm">${esc(e.channel || '')}${e.origin === 'canal' ? ' (tu canal)' : ''}</span>
+    <span class="exm">${perfText(e)}</span>${extra || ''}</a>`;
+}
+
+function evSentence(ev) {
+  const lift = ev.lift != null ? (ev.lift >= 1 ? `${num(ev.lift)}× más` : `${num(1 / ev.lift)}× menos`) : null;
+  let t = `Entre ${ev.n_follow + ev.n_other} videos comparables, los que ${esc(ev.label)} tienen una mediana de <b>${compact(ev.median_follow)} ${esc(ev.metric)}</b>`;
+  t += ev.median_other != null ? ` frente a ${compact(ev.median_other)} de los que no (${lift}; ${ev.n_follow} contra ${ev.n_other} videos).` : ` (${ev.n_follow} videos; ninguno lo incumple).`;
+  if (ev.n_top) t += ` De los ${ev.n_top} que mejor rinden, ${Math.round(ev.share_top_follow * ev.n_top)} lo hacen.`;
+  if (Math.min(ev.n_follow, ev.n_other) < 3) t += ' <i>(Muestra chica: tomalo como indicio.)</i>';
+  return t;
+}
+
+function evBlock(ev) {
+  const weak = ev.lift != null && ev.lift < 1;
+  return `<div class="evid${weak ? ' weak' : ''}"><p class="small">${evSentence(ev)}${weak ? ' <b>En esta muestra no se cumple:</b> tomalo como regla general, no como algo probado en tu nicho.' : ''}</p>
+    ${ev.examples?.length ? `<div class="exs">${ev.examples.map(e => exCard(e)).join('')}</div>` : ''}</div>`;
+}
+
+function tabSimilar(r) {
+  const E = r.evidence;
+  if (!E) return `<div class="card"><p>No hay videos comparables para mostrar ejemplos. Activá «Comparar con la competencia» (y, si podés, «Videos del canal»)
+    y recalculá; con carga manual, pegá la lista de competidores.</p></div>`;
+  const W = E.winners || {items: []};
+  return `<div class="card"><h2>Videos parecidos que funcionaron</h2>
+    <p class="muted small">${E.n} videos comparables (competencia de la búsqueda${(r.sections.canal ? ' y tu canal' : '')}), ordenados por ${esc(W.basis)}.
+    «× mediana» compara con el video típico de la muestra.</p>
+    <div class="exs wide">${W.items.map(e => exCard(e, `<span class="exm"><b>${e.x_median != null ? num(e.x_median) + '× la mediana' : ''}</b> · ${esc(e.duration)} · título de ${e.title_len} caracteres</span>`)).join('')}</div></div>
+    <div class="card"><h2>Qué hacen distinto los que mejor rinden</h2>
+    <p class="muted small">Rasgos que más separan a los videos de esta muestra, medidos por ${esc(E.metric)}. Es una correlación en una muestra chica:
+      sirve para justificar y dar ideas, no prueba causa (el tema, el canal y el momento pesan más).</p>
+    ${(E.patterns || []).length ? `<ol class="recs">${E.patterns.map(p => `<li class="rec ${p.lift >= 1 ? (p.target_follows === false ? 'media' : 'ok') : 'baja'}">
+      <div class="rtop"><span class="area">${p.target_follows === true ? 'tu video lo hace' : p.target_follows === false ? 'tu video no lo hace' : ''}</span></div>
+      <p>${evSentence(p)}</p>${p.examples?.length ? `<div class="exs">${p.examples.map(e => exCard(e)).join('')}</div>` : ''}</li>`).join('')}</ol>`
+      : '<p class="muted">Ningún rasgo separa con claridad a los mejores de esta muestra.</p>'}</div>`;
 }
 
 function tabSummary(r) {
@@ -196,6 +251,8 @@ function tabSummary(r) {
       ${next.length ? `<ol class="recs">${next.map(recItem).join('')}</ol>` : '<p class="muted">Sin señales automáticas. Revisá la pestaña Gancho y ritmo.</p>'}</div>
     ${r.strengths.length ? `<div class="card"><h2>Fortalezas</h2><ul class="recs">${r.strengths.map(recItem).join('')}</ul></div>` : ''}
     ${r.observations.length ? `<div class="card"><h2>Para verificar</h2><ul class="recs">${r.observations.map(recItem).join('')}</ul></div>` : ''}
+    ${r.evidence?.winners?.items?.length ? `<div class="card"><h2>Parecidos que funcionaron</h2><div class="exs">${r.evidence.winners.items.slice(0, 3).map(e => exCard(e)).join('')}</div>
+      <p class="small"><a href="#/r/${r.id}/similares">Ver todos y qué hacen distinto →</a></p></div>` : ''}
     <div class="card"><h2>Lo que falta: la lectura editorial</h2><p>Lupa mide; las variantes de título, los conceptos de miniatura y la apertura reescrita
       los escribe Claude con la skill. Usá <b>Copiar pedido para Claude</b> y pegalo en un chat con la skill instalada.</p></div></div></div>`;
 }

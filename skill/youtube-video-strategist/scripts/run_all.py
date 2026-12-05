@@ -20,7 +20,8 @@ import ytlib  # noqa: E402
 
 
 def run(url, out, query=None, keyword=None, goal='ambos', channel=True, competitors=True, limit=20,
-        channel_limit=30, region=None, lang=None, langs=('es', 'en'), transcript_file=None, progress=None):
+        channel_limit=30, region=None, lang=None, langs=('es', 'en'), transcript_file=None, progress=None,
+        enrich=15):
     """Devuelve (resultado de analyze_video.build, lista de pasos). progress(paso, estado, detalle)."""
     os.makedirs(out, exist_ok=True)
     steps = []
@@ -96,10 +97,13 @@ def run(url, out, query=None, keyword=None, goal='ambos', channel=True, competit
             videos = [x for x in ytlib.search_videos(q, limit, region, lang)]
             for rank, x in enumerate(videos, 1):
                 x['rank'] = rank
+            if progress:
+                progress('competencia', 'running', f'{len(videos)} resultados; completando fechas y suscriptores…')
+            enriched = ytlib.enrich_videos(videos, enrich)
             ytlib.save_json(os.path.join(out, 'competitors.json'),
                             {'query': q, 'region': region, 'lang': lang, 'videos': videos,
                              'fetched_at': ytlib.now_utc().isoformat()})
-            return f'{len(videos)} resultados para «{q}»'
+            return f'{len(videos)} resultados para «{q}»' + (f', {enriched} con detalle' if enriched else '')
         step('competencia', get_comp)
 
     result = {}

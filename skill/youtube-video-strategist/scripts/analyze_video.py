@@ -21,6 +21,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import analyze_thumbnail as thumbs  # noqa: E402
+import evidence  # noqa: E402
 import textkit as tk  # noqa: E402
 import ytlib  # noqa: E402
 
@@ -617,7 +618,7 @@ def analyze_thumb(folder, comp):
                             'path': path}, 'flags': []}
     m = thumbs.metrics(path)
     m['previews'] = thumbs.previews(path, folder)
-    peers, files, labels = [], [], ['ANALIZADO']
+    peers, files, labels, peer_map = [], [], ['ANALIZADO'], {}
     if comp and comp.get('videos'):
         cdir = os.path.join(folder, 'competitor_thumbs')
         os.makedirs(cdir, exist_ok=True)
@@ -631,7 +632,9 @@ def analyze_thumb(folder, comp):
                 except ytlib.FetchError:
                     continue
             try:
-                peers.append(thumbs.metrics(p))
+                pm = thumbs.metrics(p)
+                peers.append(pm)
+                peer_map[x['id']] = pm
                 files.append(p)
                 labels.append(f"#{x.get('rank')} {x.get('views') or ''} vistas")
             except Exception:
@@ -641,7 +644,7 @@ def analyze_thumb(folder, comp):
             m['peer_medians'] = {k: median([p[k] for p in peers]) for k in
                                  ('brightness', 'contrast', 'saturation', 'colorfulness', 'edge_density')}
     fl = thumbs.flags(m, peers)
-    return {'metrics': m, 'flags': fl}
+    return {'metrics': m, 'flags': fl, 'peer_map': peer_map}
 
 
 # ================================================================ resultado
@@ -680,6 +683,14 @@ def build(folder, keyword=None, goal='ambos'):
     if segs:
         S['transcripcion'] = analyze_transcript(v, segs, kw)
     all_flags = [fl for sec in S.values() for fl in sec['flags']]
+    # evidencia: cómo rinden los videos comparables que hacen lo que se recomienda
+    peer_map = S['miniatura'].pop('peer_map', {})
+    peers, metric = evidence.prepare(v, channel, comp, peer_map)
+    if peers:
+        evidence.attach(all_flags, peers, metric, kw)
+        res['evidence'] = {'metric': evidence.METRIC_LABEL[metric], 'n': len(peers),
+                           'patterns': evidence.patterns(peers, metric, kw, v),
+                           'winners': evidence.winners(peers, metric)}
     by_area = {}
     for fl in all_flags:
         by_area.setdefault(fl['area'], []).append(fl)
@@ -744,6 +755,15 @@ def render(res):
         add(f"{i}. **[{r['level'].upper()} · {r['area']} · esfuerzo {r['effort']}]** {r['msg']}  \n   → {r['action']}")
         if r.get('evidence'):
             add(f"   \n   _Evidencia:_ «{str(r['evidence'])[:220]}»")
+        ev = r.get('evidence_data')
+        if ev:
+            line = (f"   \n   _En {ev['n_follow'] + ev['n_other']} videos comparables, los que {ev['label']}: mediana "
+                    f"{fmt(ev['median_follow'])} {ev['metric']} (n={ev['n_follow']})")
+            if ev.get('median_other') is not None:
+                line += f" vs {fmt(ev['median_other'])} los demás (n={ev['n_other']})"
+            add(line + '._')
+            for e in ev['examples']:
+                add(f"   - [{e['title']}]({e['url']}) · {e.get('channel') or ''} · {fmt(e['views'])} vistas")
     add('')
     if res['strengths']:
         add('## Fortalezas detectadas\n')
@@ -754,6 +774,21 @@ def render(res):
         add('## Observaciones para verificar\n')
         for r in res['observations']:
             add(f"- **{r['area']}**: {r['msg']} {r.get('action') or ''}")
+        add('')
+    E = res.get('evidence')
+    if E:
+        add(f"## Qué funciona en esta muestra ({E['n']} videos comparables, por {E['metric']})\n")
+        for p in E['patterns']:
+            mark = '' if p.get('target_follows') is None else (' ✓ tu video lo hace' if p['target_follows'] else ' ✗ tu video no lo hace')
+            add(f"- Los que {p['label']}: mediana {fmt(p['median_follow'])} vs {fmt(p['median_other'])} "
+                f"({p['lift']}×, n={p['n_follow']}/{p['n_other']}){mark}")
+        add('\n_Correlación en una muestra chica: ilustra, no demuestra causa._\n')
+        W = E['winners']
+        add(f"## Videos similares que funcionaron (por {W['basis']})\n")
+        for w in W['items']:
+            add(f"- [{w['title']}]({w['url']}) · {w.get('channel') or ''} · {fmt(w['views'])} vistas"
+                + (f" · {w['age_days']} días" if w.get('age_days') is not None else '')
+                + (f" · {w['vps']} vistas/sub" if w.get('vps') else '') + (f" · {w['x_median']}× la mediana" if w.get('x_median') else ''))
         add('')
     e = S['engagement']['metrics']
     add('## Métricas públicas\n')

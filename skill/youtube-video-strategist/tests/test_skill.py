@@ -16,6 +16,7 @@ import analyze_video  # noqa: E402
 import manual_input  # noqa: E402
 import fetch_channel  # noqa: E402
 import ytlib  # noqa: E402
+import evidence  # noqa: E402
 
 NOW = dt.datetime.now(dt.timezone.utc)
 
@@ -213,6 +214,65 @@ class SkillTest(unittest.TestCase):
         self.assertTrue(any('Resolución' in f['msg'] for f in fl))
         grid = th.grid(p, [low, low], self.dir)
         self.assertTrue(os.path.exists(grid))
+
+    def test_evidence_caps_examples(self):
+        """La recomendación de mayúsculas viene con cifras y ejemplos reales de la muestra."""
+        self.write('video.json', video(title='ESTO ES PAN CASERO SIN AMASAR INCREÍBLE'))
+        titles = [('Pan casero sin amasar en 5 minutos', 400000), ('Mi pan sin amasar favorito', 250000),
+                  ('Pan casero crujiente en olla', 180000), ('Pan sin amasar para principiantes', 150000),
+                  ('PAN CASERO SIN AMASAR FACIL', 9000), ('EL MEJOR PAN DEL MUNDO', 6000), ('PAN RAPIDO SIN AMASAR', 4000)]
+        comp = [dict(ytlib.blank(f'comp{i:07d}'), title=t, views=v, published_at=iso(100), duration_s=600,
+                     channel_subscribers=50000, rank=i + 1, channel_title=f'c{i}') for i, (t, v) in enumerate(titles)]
+        self.write('competitors.json', {'query': 'pan casero sin amasar', 'videos': comp})
+        res = analyze_video.build(self.dir, keyword='pan casero sin amasar')
+        caps = next(r for r in res['recommendations'] if 'MAYÚSCULAS' in r['msg'])
+        ev = caps['evidence_data']
+        self.assertEqual((ev['n_follow'], ev['n_other']), (4, 3))
+        self.assertGreater(ev['lift'], 10)
+        self.assertEqual(ev['examples'][0]['title'], 'Pan casero sin amasar en 5 minutos')
+        self.assertTrue(ev['examples'][0]['url'].endswith('comp0000000'))
+        E = res['evidence']
+        self.assertEqual(E['n'], 7)
+        self.assertEqual(E['winners']['basis'], 'vistas por suscriptor del canal')
+        self.assertEqual(E['winners']['items'][0]['id'], 'comp0000000')
+        caps_pat = next(p for p in E['patterns'] if p['trait'] == 'caps')
+        self.assertFalse(caps_pat['target_follows'])
+        md = analyze_video.render(res)
+        self.assertIn('Videos similares que funcionaron', md)
+        self.assertIn('https://www.youtube.com/watch?v=comp0000000', md)
+
+    def test_evidence_keyword_variants_and_dedupe(self):
+        peers = [dict(id=f'v{i}', title=t, views=v, published_at=iso(50), channel_subscribers=None)
+                 for i, (t, v) in enumerate([('Pan sin amasar fácil', 9000), ('Receta: pan sin amasado', 8000),
+                                             ('Pan de molde', 100), ('Focaccia casera', 200), ('Pizza al molde', 150)])]
+        ps, metric = evidence.prepare({'id': 'x'}, None, {'videos': peers})
+        self.assertEqual(metric, 'vpd')
+        ev = evidence.compare(ps, metric, 'kw_in_title', 'pan sin amasado')
+        self.assertEqual(ev['n_follow'], 2)  # «sin amasar» cuenta como variante
+        pats = evidence.patterns(ps, metric, 'pan sin amasado')
+        sigs = [(p['n_follow'], p['n_other'], p['median_follow'], p['median_other']) for p in pats]
+        self.assertEqual(len(sigs), len(set(sigs)))
+
+    def test_enrich_videos(self):
+        vids = [dict(ytlib.blank('aaaaaaaaaaa'), title='a', views=10, source='yt-dlp (lista)'),
+                dict(ytlib.blank('bbbbbbbbbbb'), title='b', views=10, published_at=iso(3), channel_subscribers=5,
+                     source='yt-dlp (lista)')]
+        full = dict(ytlib.blank('aaaaaaaaaaa'), published_at=iso(10), channel_subscribers=1234,
+                    description='0:00 a\n1:00 b\n2:00 c', duration_s=300, views=11)
+        orig = (ytlib.ytdlp_available, ytlib.ytdlp_info, ytlib.from_ytdlp)
+        calls = []
+        ytlib.ytdlp_available = lambda: True
+        ytlib.ytdlp_info = lambda url: calls.append(url) or {}
+        ytlib.from_ytdlp = lambda info: dict(full)
+        try:
+            self.assertEqual(ytlib.enrich_videos(vids), 1)
+        finally:
+            ytlib.ytdlp_available, ytlib.ytdlp_info, ytlib.from_ytdlp = orig
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(vids[0]['channel_subscribers'], 1234)
+        self.assertEqual(vids[0]['views'], 11)
+        self.assertEqual(len(vids[0]['chapters']), 3)
+        self.assertEqual(vids[0]['source'], 'yt-dlp (detalle)')
 
 
 if __name__ == '__main__':

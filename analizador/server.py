@@ -253,7 +253,7 @@ def make_handler(app, port):
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Referrer-Policy', 'no-referrer')
-            self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; "
+            self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://i.ytimg.com; "
                              "style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'")
             for k, v in (extra or {}).items():
                 self.send_header(k, v)

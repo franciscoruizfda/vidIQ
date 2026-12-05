@@ -21,6 +21,9 @@ Para cerrar: Ctrl+C en la ventana de la Terminal. Otro puerto: `python3 server.p
 ## Qué podés hacer
 
 - **Analizar**: pegás el enlace; obtiene datos, miniatura, transcripción, videos del canal y competencia de la búsqueda.
+- **Ejemplos que funcionaron**: cada recomendación muestra videos comparables a los que les fue bien haciendo
+  eso, con cifras (mediana de vistas por día de los que lo hacen frente a los que no). La pestaña homónima reúne
+  los videos similares con mejor rendimiento y los rasgos que más los separan del resto.
 - **Carga manual**: si la descarga falla, pegás título, cifras, descripción, transcripción y competidores.
 - **Ideas de palabras clave**: autocompletado de YouTube expandido.
 - **Copiar pedido para Claude**: copia el informe con las instrucciones para que Claude (con la skill) escriba

@@ -35,7 +35,7 @@ Vistas, antigüedad, multiplicador vs canal, ratios vs medianas (canal y compete
 Palabra clave (y de dónde sale), descripción, capítulos, hashtags, etiquetas, frases del público que faltan.
 
 ## Competencia y oportunidades
-Qué domina la búsqueda, outliers, huecos (antigüedad, ángulo, duración), lecciones transferibles.
+Qué domina la búsqueda, outliers, huecos (antigüedad, ángulo, duración), lecciones transferibles. Mostrá 3-5 «videos similares que funcionaron» (enlace, cifras, qué hacen) y, por cada consejo clave, un ejemplo de la muestra que lo cumple y le fue bien; si la muestra contradice el consejo, decilo.
 
 ## Plan de acción priorizado
 | # | Cambio concreto | Área | Impacto esperado (cualitativo) | Esfuerzo | Evidencia | Cómo comprobarlo |
