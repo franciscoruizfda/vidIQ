@@ -4,7 +4,7 @@ const $app = document.getElementById('app');
 const AREAS = ['título', 'miniatura', 'gancho', 'estructura', 'contenido', 'seo', 'descripción', 'etiquetas', 'engagement', 'posicionamiento', 'canal'];
 const STEP_LABEL = {video: 'Datos del video, miniatura y transcripción', variantes: 'Prueba A/B/C de título y miniatura',
   privado: 'Datos privados de tu canal (Analytics)', canal: 'Videos del canal (línea base)',
-  competencia: 'Competencia en la búsqueda', ejemplos: 'Videos del mismo tema (ejemplos)', 'análisis': 'Análisis e informe', fechas: 'Fechas de publicación', miniaturas: 'Miniaturas del canal', error: 'Error'};
+  competencia: 'Competencia en la búsqueda', ejemplos: 'Videos del mismo tema (ejemplos)', 'análisis': 'Análisis e informe', fechas: 'Fechas de publicación', miniaturas: 'Miniaturas del canal', nicho: 'Otros canales del mismo tema', error: 'Error'};
 let pollTimer = null;
 let current = null;
 
@@ -85,7 +85,27 @@ function hbars(rows, fmt = compact, best = true) {
 function bigRec(x, i, id) {
   return `<div class="bigrec ${x.level}"><div class="bignum">${i + 1}</div>${ic(AREA_ICON[x.area] || 'info', 'lg')}
     <span class="lvl ${x.level}">${LEVEL_LABEL[x.level] || x.level} · ${esc(x.area)}</span>
-    <h3>${esc(x.msg)}</h3>${x.action ? `<p>${esc(x.action)}</p>` : ''}${whyBlock(x)}</div>`;
+    <h3>${esc(x.msg)}</h3>${x.action ? `<p>${esc(x.action)}</p>` : ''}
+    ${x.proof?.verdict === 'apoya' && x.proof.ratio ? `<div class="proofs"><span class="pf">${ic('users')} En otros videos del tema <b>${xfmt(x.proof.ratio)}</b></span></div>
+      <div class="exstrip">${(x.proof.examples || []).slice(0, 3).map(e => miniEx(e, exThumb)).join('')}</div>` : ''}${whyBlock(x)}</div>`;
+}
+
+const xfmt = r => r == null ? '–' : num(Math.round(r * 10) / 10) + '×';
+// miniatura de ejemplo con su rendimiento y canal
+const miniEx = (e, thumb) => `<a class="mx" href="${esc(e.url)}" target="_blank" rel="noreferrer" title="${esc(e.title)}">
+  <span class="mximg"><img src="${thumb(e.id)}" alt="" loading="lazy"><span class="xbadge good">${xfmt(e.perf)}</span></span>
+  <small>${esc(e.channel || (e.source === 'tu canal' ? 'Tu canal' : ''))}</small></a>`;
+
+// acción del análisis de canal, con prueba en el canal y en otros canales
+function actionCard(a, i, th) {
+  const both = a.own && a.niche;
+  return `<div class="bigrec action ${a.level}"><div class="bignum">${i + 1}</div>${ic(AREA_ICON[a.area] || 'target', 'lg')}
+    <span class="lvl ${a.level}">${both ? 'Probado en tu canal y en otros' : a.niche ? 'Probado en otros canales' : 'Probado en tu canal'}</span>
+    <h3>${esc(a.title)}</h3><p>${esc(a.why)}</p>
+    <div class="proofs">${a.own ? `<span class="pf">${ic('tv')} Tu canal <b>${xfmt(a.own.ratio)}</b></span>` : ''}
+      ${a.niche ? `<span class="pf">${ic('users')} Otros canales <b>${xfmt(a.niche.ratio)}</b></span>` : ''}</div>
+    ${a.examples?.length ? `<div class="exstrip">${a.examples.slice(0, 3).map(e => miniEx(e, th)).join('')}</div>` : ''}
+    ${a.own_examples?.length ? `<details class="why"><summary>${ic('info')} Tus videos que ya lo hacen</summary><div class="exstrip">${a.own_examples.map(e => miniEx(e, th)).join('')}</div></details>` : ''}</div>`;
 }
 
 // «por qué»: evidencia y ejemplos, plegados
@@ -244,7 +264,7 @@ function job(id) {
     let j;
     try { j = await api('/api/jobs/' + id); } catch (err) { clearInterval(pollTimer); document.getElementById('jobmsg').textContent = err.message; return; }
     const isCh = j.kind === 'channel';
-    const order = isCh ? ['canal', 'fechas', 'miniaturas', 'análisis'] : ['video', 'variantes', ...(j.steps.some(s => s.step === 'privado') ? ['privado'] : []), 'canal', 'competencia', 'ejemplos', 'análisis'];
+    const order = isCh ? ['canal', 'fechas', 'miniaturas', 'nicho', 'análisis'] : ['video', 'variantes', ...(j.steps.some(s => s.step === 'privado') ? ['privado'] : []), 'canal', 'competencia', 'ejemplos', 'análisis'];
     const steps = order.map(n => j.steps.find(s => s.step === n) || {step: n, status: 'pending', detail: ''}).concat(j.steps.filter(s => !order.includes(s.step)));
     document.getElementById('steps').innerHTML = steps.map(s => `<li class="${s.status}"><span class="ico">${{ok: '✓', error: '!', running: '◌', pending: '·'}[s.status] || '·'}</span>
       <div><strong>${esc(isCh && s.step === 'canal' ? 'Videos del canal' : STEP_LABEL[s.step] || s.step)}</strong><small>${esc(s.detail || '')}</small></div></li>`).join('');
@@ -765,7 +785,9 @@ async function channelReport(crid) {
   try { r = await api('/api/channels/' + crid); } catch (err) { render(`<p class="warn">${esc(err.message)}</p>`); return; }
   chanCtx = r; current = null;
   const m = r.metrics || {}, ch = r.channel || {}, tr = m.trend || {}, tp = m.thumb_profile || {};
-  const th = vid => (r.thumbs || []).includes(vid) ? `/cfiles/${crid}/thumbs/${vid}.jpg` : `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`;
+  const th = vid => (r.thumbs || []).includes(vid) ? `/cfiles/${crid}/thumbs/${vid}.jpg`
+    : (r.niche_thumbs || []).includes(vid) ? `/cfiles/${crid}/niche_thumbs/${vid}.jpg` : `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`;
+  const nm = m.niche || {}, acts = r.actions || [];
   const pct = tr.change == null ? null : Math.round(tr.change * 100);
   const recs = r.recommendations || [];
   const pats = (m.patterns || []).filter(p => p.verdict === 'apoya' || p.verdict === 'contradice');
@@ -779,7 +801,9 @@ async function channelReport(crid) {
     return `<div class="pat"><div class="patx">${x != null ? num(Math.round(x * 10) / 10) + '×' : '–'}<small>más vistas</small></div>
       <p class="pyes">${ic('check')} Los que ${esc(win ? p.do : p.dont)}</p><p class="pno">${ic('down')} frente a los que ${esc(win ? p.dont : p.do)}</p>
       <div class="pthumbs">${ex.slice(0, 3).map(e => `<a href="${esc(e.url)}" target="_blank" rel="noreferrer" title="${esc(e.title)}"><img src="${th(e.id)}" alt="" loading="lazy"></a>`).join('')}</div>
-      <small class="muted">${p.n_yes} contra ${p.n_no} videos</small></div>`;
+      ${p.niche ? (() => { const nx = win ? p.niche.ratio : 1 / p.niche.ratio;
+        return `<span class="pf ${nx >= 1.15 ? 'good' : nx <= 0.87 ? 'bad' : ''}">${ic('users')} Otros canales <b>${xfmt(nx)}</b>${nx <= 0.87 ? ' (al revés)' : ''}</span>`; })() : ''}
+      <small class="muted">${p.n_yes} contra ${p.n_no} videos de tu canal</small></div>`;
   };
   render(`<section class="chero">
     ${ring(m.score, 'de 10')}
@@ -799,8 +823,11 @@ async function channelReport(crid) {
     ${pct != null ? kpi(pct >= 0 ? 'up' : 'down', (pct > 0 ? '+' : '') + pct + '%', 'vistas recientes vs anteriores', pct >= 10 ? 'good' : pct <= -10 ? 'bad' : '') : ''}
     ${m.views_per_sub != null ? kpi('users', num(m.views_per_sub), 'vistas por suscriptor') : ''}
   </div>
-  ${recs.length ? `<h2 class="sec">${ic('target')} Hacé esto primero</h2><div class="bigrecs">${recs.slice(0, 3).map((x, i) => bigRec(x, i)).join('')}</div>
-    ${recs.length > 3 ? `<ol class="recs">${recs.slice(3).map(recItem).join('')}</ol>` : ''}` : ''}
+  ${acts.length ? `<h2 class="sec">${ic('target')} Hacé esto primero <small>× = cuántas veces más vistas tienen los videos que lo hacen${nm.n_channels ? ` · comparado con ${nm.n} videos de ${nm.n_channels} canales del tema` : ''}</small></h2>
+    <div class="bigrecs">${acts.map((a, i) => actionCard(a, i, th)).join('')}</div>`
+    : recs.length ? `<h2 class="sec">${ic('target')} Hacé esto primero</h2><div class="bigrecs">${recs.slice(0, 3).map((x, i) => bigRec(x, i)).join('')}</div>` : ''}
+  ${acts.length && recs.length ? `<details class="card fold"><summary><h2 class="sec2">${ic('alert')} Señales del canal (${recs.length})</h2></summary><ol class="recs">${recs.map(recItem).join('')}</ol></details>`
+    : recs.length > 3 ? `<ol class="recs">${recs.slice(3).map(recItem).join('')}</ol>` : ''}
   ${(m.top || []).length ? `<h2 class="sec">${ic('star')} Tus éxitos <small>cuántas veces la mediana del canal</small></h2><div class="hits">${m.top.map(x => vcard(x, 'good')).join('')}</div>` : ''}
   ${pats.length ? `<h2 class="sec">${ic('bars')} Qué funciona en tu canal</h2><div class="pats">${pats.map(pattern).join('')}</div>` : ''}
   <div class="cols2">
@@ -815,6 +842,10 @@ async function channelReport(crid) {
     <div class="card"><div class="vs">${TP_ROWS.filter(([k]) => tp[k]).map(([k, l, icn]) => { const a = tp[k].top, b = tp[k].bottom, mx = Math.max(a, b) || 1;
       return `<div class="vsrow">${ic(icn)}<span>${l}</span><div class="vsbars"><div class="bar"><i class="good" data-w="${a / mx * 100}"></i></div><div class="bar"><i class="low" data-w="${b / mx * 100}"></i></div></div><b>${num(a)}<small class="muted"> vs ${num(b)}</small></b></div>`; }).join('')}</div>
       <div class="legend"><span class="sw good"></span>éxitos <span class="sw low"></span>los que menos rinden</div></div></div>` : ''}
+  ${(m.look_alikes || []).length ? `<h2 class="sec">${ic('spark')} Miniaturas que funcionan en tu tema <small>de otros canales, con estética parecida a tus éxitos</small></h2>
+    <div class="hits">${m.look_alikes.map(x => `<div class="hit"><a href="${esc(x.url)}" target="_blank" rel="noreferrer" class="himg"><img src="${th(x.id)}" alt="" loading="lazy">
+      <span class="xbadge good">${xfmt(x.perf)}</span>${x.duration ? `<span class="dur">${esc(x.duration)}</span>` : ''}</a>
+      <b>${esc(x.title)}</b><small class="muted">${ic('tv')} ${esc(x.channel || '')} · ${ic('eye')} ${compact(x.views)}</small></div>`).join('')}</div>` : ''}
   ${(m.hit_phrases || []).length || m.title_len ? `<h2 class="sec">${ic('type')} Títulos de tus éxitos</h2><div class="card">
     ${m.title_len ? `<div class="kpis">${kpi('type', Math.round(m.title_len.top), 'caracteres en los éxitos', 'good')}${kpi('type', Math.round(m.title_len.bottom), 'caracteres en los que menos rinden')}</div>` : ''}
     ${(m.hit_phrases || []).length ? `<p class="muted small">Palabras que se repiten en los videos que mejor funcionan:</p><div class="tags big">${m.hit_phrases.map(p => `<span>${esc(Array.isArray(p) ? p[0] : p)}${Array.isArray(p) ? ` <small>×${p[1]}</small>` : ''}</span>`).join('')}</div>` : ''}</div>` : ''}

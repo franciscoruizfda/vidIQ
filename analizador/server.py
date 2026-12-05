@@ -214,6 +214,7 @@ class Lupa:
         path = self.channel_folder(crid)
         res = json.loads((path / 'channel_analysis.json').read_text(encoding='utf-8'))
         res['thumbs'] = sorted(p.stem for p in (path / 'thumbs').glob('*.jpg')) if (path / 'thumbs').is_dir() else []
+        res['niche_thumbs'] = sorted(p.stem for p in (path / 'niche_thumbs').glob('*.jpg')) if (path / 'niche_thumbs').is_dir() else []
         res['id'] = crid
         return res
 
@@ -449,9 +450,9 @@ def make_handler(app, port):
                 m = re.fullmatch(r'/api/channels/([\w-]+)', path)
                 if m:
                     return self.send(app.channel_report(m.group(1)))
-                m = re.fullmatch(r'/cfiles/([\w-]+)/thumbs/([\w-]{11})\.jpg', path)
+                m = re.fullmatch(r'/cfiles/([\w-]+)/(thumbs|niche_thumbs)/([\w-]{11})\.jpg', path)
                 if m:
-                    f = app.channel_folder(m.group(1)) / 'thumbs' / f'{m.group(2)}.jpg'
+                    f = app.channel_folder(m.group(1)) / m.group(2) / f'{m.group(3)}.jpg'
                     if not f.exists():
                         return self.send({'error': 'No encontrado'}, 404)
                     return self.send(f.read_bytes(), mime='image/jpeg')

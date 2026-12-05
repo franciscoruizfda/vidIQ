@@ -281,7 +281,45 @@ def make_channel_fixture(folder, n=40):
         Image.new('RGB', (320, 180), (240, 210, 40) if light else (25, 25, 30)).save(os.path.join(folder, 'thumbs', v['id'] + '.jpg'))
 
 
+def make_niche_fixture(folder, n=60):
+    """Otros canales del mismo tema: miniaturas luminosas y «mejor configuración» rinden más."""
+    now = dt.datetime.now(dt.timezone.utc)
+    vids, tm = [], {}
+    for i in range(n):
+        light, config = i % 3 == 0, i % 5 == 0
+        title = ('La mejor configuración de Fortnite' if config else f'Abrí {i} cofres en Fortnite') if i % 2 else f'COFRES Y RÉCORDS EN FORTNITE {i}'
+        vid = f'n{i:010d}'
+        vids.append({'id': vid, 'title': title, 'channel_id': f'UCother{i % 6:017d}', 'channel_title': f'Otro canal {i % 6}',
+                     'views': (40000 if light else 9000) * (3 if config else 1) + 100 * i, 'duration_s': 1200 if i % 4 else 300,
+                     'published_at': (now - dt.timedelta(days=10 + i)).isoformat()})
+        tm[vid] = {'brightness': 200 if light else 40, 'contrast_small': 50, 'saturation': 0.6 if light else 0.2,
+                   'colorfulness': 100 if light else 10, 'edge_density': 0.05, 'corner_busy': 0.1}
+    ytlib.save_json(os.path.join(folder, 'niche.json'), {'queries': ['cofres fortnite'], 'videos': vids, 'thumb_metrics': tm})
+
+
 class ChannelAnalysisTest(unittest.TestCase):
+    def test_actions_backed_by_other_channels(self):
+        d = tempfile.mkdtemp()
+        try:
+            make_channel_fixture(d)
+            make_niche_fixture(d)
+            res = analyze_channel.build(d)
+            acts = res['actions']
+            self.assertTrue(1 <= len(acts) <= 6)
+            for a in acts:
+                self.assertTrue(a['own'] or a['niche'])
+                self.assertTrue(a['title'])
+            self.assertTrue(any(a['niche'] and a['examples'] for a in acts))
+            self.assertTrue(all(x.get('channel', '').startswith('Otro canal') for a in acts for x in a['examples']))
+            self.assertEqual(res['metrics']['niche']['n_channels'], 6)
+            if os.path.isdir(os.path.join(d, 'thumbs')):
+                self.assertIn('thumb_dark', [a['id'] for a in acts])
+                self.assertTrue(res['metrics']['look_alikes'])
+                self.assertGreaterEqual(res['metrics']['look_alikes'][0]['perf'], 1.3)
+            self.assertIn('nuevo:mejor configuración', [a['id'] for a in acts])
+        finally:
+            shutil.rmtree(d)
+
     def test_build(self):
         d = tempfile.mkdtemp()
         try:

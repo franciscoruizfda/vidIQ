@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""Pruebas de otros canales para el análisis de un canal: qué funciona en su nicho.
+
+Busca en YouTube los temas de los éxitos del canal (como un espectador anónimo) y junta
+videos de OTROS canales del mismo tema: mismo público buscado. Con esos videos:
+
+- arma las acciones de «Hacé esto primero», cada una respaldada por la comparación en el
+  propio canal y en los otros canales, con ejemplos concretos;
+- elige miniaturas de otros canales que rinden bien y se parecen en estética a los éxitos
+  del canal (brillo, color, contraste, detalle).
+
+Rendimiento de un video de otro canal = vistas por día desde la publicación dividido por la
+mediana del grupo. Es una correlación con datos públicos, no una prueba de causa: se informa
+el tamaño de la muestra y nunca se recomienda algo que el nicho contradice.
+"""
+import concurrent.futures as cf
+import math
+import os
+import re
+import statistics as st
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import analyze_thumbnail as thumbs  # noqa: E402
+import evidence  # noqa: E402
+import textkit as tk  # noqa: E402
+import ytlib  # noqa: E402
+
+THUMB_KEYS = ('brightness', 'contrast_small', 'saturation', 'colorfulness', 'edge_density', 'corner_busy')
+TDIR = 'niche_thumbs'
+
+# acción concreta para cada regla de evidence.rules (qué hacer, área)
+RULE_ACTION = {
+    'caps': ('Escribí en MAYÚSCULAS solo 1 o 2 palabras del título', 'título'),
+    'title_long': ('Mantené los títulos en 70 caracteres o menos', 'título'),
+    'trigger': ('Poné en cada título un número, una pregunta o un resultado concreto', 'título'),
+    'emoji': ('Usá como mucho un emoji por título', 'título'),
+    'thumb_contrast': ('Subí el contraste de las miniaturas para que se lean a tamaño chico', 'miniatura'),
+    'thumb_dark': ('Hacé miniaturas más luminosas', 'miniatura'),
+    'thumb_clutter': ('Simplificá las miniaturas: menos elementos y un solo foco', 'miniatura'),
+    'thumb_corner': ('Dejá libre la esquina de abajo a la derecha (ahí va la duración)', 'miniatura'),
+}
+
+
+def median(vals):
+    vals = [v for v in vals if v is not None]
+    return st.median(vals) if vals else None
+
+
+def _clean(t):
+    return re.sub(r'\s+', ' ', re.sub(r'[^\w\s#+]', ' ', t or '')).strip().lower()
+
+
+def anchor_stems(videos, k=12):
+    """Raíces de las palabras más frecuentes en los títulos del canal: definen «el tema»."""
+    cnt = {}
+    for v in videos:
+        for s in evidence.stems(v.get('title')):
+            cnt[s] = cnt.get(s, 0) + 1
+    return {s for s, _ in sorted(cnt.items(), key=lambda kv: -kv[1])[:k]}
+
+
+def queries(videos, limit=5):
+    """Búsquedas del tema: títulos de los mayores éxitos (recortados) y frases frecuentes de los éxitos."""
+    ranked = sorted([v for v in videos if v.get('perf') is not None], key=lambda v: -v['perf'])
+    qs = []
+    for v in ranked[:3]:
+        ws = tk.content_words(_clean(v.get('title')))[:6]
+        if len(ws) >= 2:
+            qs.append(' '.join(ws))
+    top_t = [v.get('title') or '' for v in ranked[:max(6, len(ranked) // 3)]]
+    common = tk.top_phrases([_clean(t) for t in [v.get('title') or '' for v in videos]], limit=1, min_count=2)
+    anchor = common[0][0] if common and len(common[0][0].split()) == 1 else ''
+    for p, _ in tk.top_phrases([_clean(t) for t in top_t], limit=12, min_count=2):
+        if len(p.split()) < 2 or any(p in q for q in qs):
+            continue
+        qs.append(f'{p} {anchor}'.strip() if anchor and anchor not in p else p)
+        if len(qs) >= limit:
+            break
+    return list(dict.fromkeys(q for q in qs if q))[:limit]
+
+
+def _thumb(item, tdir):
+    p = os.path.join(tdir, f"{item['id']}.jpg")
+    try:
+        if not os.path.exists(p):
+            data = ytlib.http_get(f"https://i.ytimg.com/vi/{item['id']}/mqdefault.jpg", raw=True, timeout=15)
+            with open(p, 'wb') as fh:
+                fh.write(data)
+        if not thumbs.available():
+            return None
+        m = thumbs.metrics(p)
+        return {k: m[k] for k in THUMB_KEYS}
+    except Exception:
+        return None
+
+
+def collect(out, meta, videos, lang=None, region=None, include_shorts=False, max_thumbs=80):
+    """Busca videos de otros canales del mismo tema. Escribe niche.json y niche_thumbs/."""
+    qs = queries(videos)
+    own = meta.get('id')
+    found, errors = {}, []
+
+    def search(q):
+        try:
+            return q, ytlib.innertube_search(q, lang or ytlib.META_LANG, region)[0], None
+        except ytlib.FetchError as exc:
+            return q, [], str(exc)
+    with cf.ThreadPoolExecutor(4) as pool:
+        for q, items, err in pool.map(search, qs):
+            if err:
+                errors.append(f'{q}: {err}')
+            for x in items:
+                if x.get('channel_id') and x['channel_id'] == own:
+                    continue
+                if not include_shorts and x.get('duration_s') is not None and x['duration_s'] <= 180:
+                    continue
+                found.setdefault(x['id'], dict(x, queries=[]))['queries'].append(q)
+    items = list(found.values())
+    tdir = os.path.join(out, TDIR)
+    os.makedirs(tdir, exist_ok=True)
+    ranked = sorted(items, key=lambda x: -(x.get('views') or 0))[:max_thumbs]
+    metrics = {}
+    with cf.ThreadPoolExecutor(8) as pool:
+        for x, m in zip(ranked, pool.map(lambda x: _thumb(x, tdir), ranked)):
+            if m:
+                metrics[x['id']] = m
+    data = {'queries': qs, 'videos': items, 'thumb_metrics': metrics, 'errors': errors,
+            'fetched_at': ytlib.now_utc().isoformat(timespec='seconds')}
+    ytlib.save_json(os.path.join(out, 'niche.json'), data)
+    return data
+
+
+def niche_items(niche, channel_videos):
+    """Videos de otros canales del tema con 'perf' (vistas/día frente a la mediana del grupo)."""
+    anchor = anchor_stems(channel_videos)
+    tm = niche.get('thumb_metrics') or {}
+    out = []
+    for x in niche.get('videos') or []:
+        if x.get('views') is None:
+            continue
+        if anchor and not (evidence.stems(x.get('title')) & anchor):
+            continue  # la búsqueda trae ruido: debe compartir alguna palabra con el tema del canal
+        pub = ytlib.parse_date(x.get('published_at'))
+        age = max((ytlib.now_utc() - pub).total_seconds() / 86400, 0.5) if pub else None
+        if age is None or age < 3:
+            continue
+        out.append(dict(x, vpd=x['views'] / age, age_days=round(age), source='otro canal', thumb=tm.get(x['id'])))
+    base = median([x['vpd'] for x in out])
+    for x in out:
+        x['perf'] = round(x['vpd'] / base, 2) if base else None
+        x['perf_label'] = 'vistas/día vs mediana del tema'
+    return [x for x in out if x.get('perf') is not None]
+
+
+def _ex(x):
+    e = evidence._example(x)
+    e['duration'] = ytlib.hms(x.get('duration_s')) if x.get('duration_s') else None
+    return e
+
+
+def _proof(ev):
+    if not ev or ev.get('verdict') in (None, 'pocos datos'):
+        return None
+    return {'ratio': ev.get('ratio'), 'verdict': ev['verdict'], 'n': ev['n_yes'] + ev['n_no'], 'n_yes': ev['n_yes'],
+            'n_no': ev['n_no'], 'summary': ev.get('summary')}
+
+
+def _has(title, phrase):
+    return re.search(r'(?<!\w)' + re.escape(tk.norm(phrase)) + r'(?!\w)', tk.norm(_clean(title))) is not None
+
+
+def _phrase_ratio(items, phrase):
+    yes = [x['perf'] for x in items if _has(x.get('title'), phrase)]
+    no = [x['perf'] for x in items if not _has(x.get('title'), phrase)]
+    if len(yes) < 3 or len(no) < 3:
+        return None, len(yes)
+    my, mn = median(yes), median(no)
+    return (round(my / mn, 2) if mn else None), len(yes)
+
+
+def actions(own, others, m, recent_n=10):
+    """Acciones concretas, ordenadas por respaldo: en el canal y en otros canales del tema.
+
+    own: videos del canal con 'perf' (y 'thumb'); others: niche_items(); m: métricas del canal.
+    """
+    acts = []
+    recent = sorted([v for v in own if v.get('age_days') is not None], key=lambda v: v['age_days'])[:recent_n]
+
+    # ---- empaquetado (título y miniatura): reglas comparables
+    for rid, (title, area) in RULE_ACTION.items():
+        ev_own = evidence.evaluate(rid, own, None)
+        ev_niche = evidence.evaluate(rid, others, None)
+        po, pn = _proof(ev_own), _proof(ev_niche)
+        if (po and po['verdict'] == 'contradice') or (pn and pn['verdict'] == 'contradice'):
+            continue
+        sup = [p for p in (po, pn) if p and p['verdict'] == 'apoya']
+        if not sup:
+            continue
+        pred = evidence.rules(None)[rid][2]
+        flags = [r for r in (pred(v) for v in recent) if r is not None]
+        if not flags:
+            continue
+        gap = 1 - sum(flags) / len(flags)  # parte de los últimos videos que NO lo hace
+        if gap < 0.3:
+            continue
+        score = gap * (sum(math.log(p['ratio']) for p in sup) + (0.4 if len(sup) == 2 else 0))
+        acts.append({'id': rid, 'kind': 'regla', 'area': area, 'title': title,
+                     'why': f"{round(gap * 100)}% de tus últimos {len(flags)} videos no lo hace.",
+                     'own': po if po and po['verdict'] == 'apoya' else None,
+                     'niche': pn if pn and pn['verdict'] == 'apoya' else None,
+                     'examples': (ev_niche or {}).get('examples', [])[:4] if pn and pn['verdict'] == 'apoya' else [],
+                     'own_examples': (ev_own or {}).get('examples', [])[:3] if po and po['verdict'] == 'apoya' else [],
+                     'score': round(score, 3)})
+
+    # ---- temas que ya funcionan en el canal: hacer más
+    common_niche = {p for p, c in tk.top_phrases([_clean(x.get('title')) for x in others], limit=40, min_count=2)
+                    if others and c > 0.6 * len(others)}
+    for phrase, _ in (m.get('hit_phrases') or [])[:5]:
+        if phrase in common_niche:
+            continue
+        r_own, n_own = _phrase_ratio(own, phrase)
+        r_n, n_n = _phrase_ratio(others, phrase)
+        if not r_own or r_own < 1.3 or (r_n is not None and r_n < 0.9):
+            continue
+        sup = math.log(r_own) + (math.log(r_n) if r_n and r_n > 1 else 0)
+        ex_n = sorted([x for x in others if _has(x.get('title'), phrase) and x['perf'] >= 1], key=lambda x: -x['perf'])[:4]
+        ex_o = sorted([x for x in own if _has(x.get('title'), phrase)], key=lambda x: -x['perf'])[:3]
+        acts.append({'id': 'tema:' + phrase, 'kind': 'tema', 'area': 'tema', 'title': f'Hacé más videos sobre «{phrase}»',
+                     'why': f'Es lo que más se repite en tus éxitos ({n_own} videos).',
+                     'own': {'ratio': r_own, 'verdict': 'apoya', 'n': len(own), 'n_yes': n_own},
+                     'niche': {'ratio': r_n, 'verdict': 'apoya', 'n': len(others), 'n_yes': n_n} if r_n and r_n > 1 else None,
+                     'examples': [_ex(x) for x in ex_n], 'own_examples': [_ex(x) for x in ex_o],
+                     'score': round(sup * 0.9, 3)})
+
+    # ---- temas que funcionan en otros canales y el canal no tocó
+    stars = [x for x in others if x['perf'] >= 1.5]
+    own_text = ' '.join(tk.norm(_clean(v.get('title'))) for v in own)
+    for phrase, c in tk.top_phrases([_clean(x.get('title')) for x in stars], limit=20, min_count=2):
+        if phrase in common_niche or len(phrase.split()) < 2 or tk.norm(phrase) in own_text:
+            continue
+        r_n, n_n = _phrase_ratio(others, phrase)
+        if not r_n or r_n < 1.4:
+            continue
+        ex_n = sorted([x for x in others if _has(x.get('title'), phrase)], key=lambda x: -x['perf'])[:4]
+        chans = {x.get('channel_title') for x in ex_n if x.get('channel_title')}
+        if len(chans) < 2:
+            continue  # que no sea el éxito de un solo canal
+        acts.append({'id': 'nuevo:' + phrase, 'kind': 'tema nuevo', 'area': 'tema', 'title': f'Probá un video sobre «{phrase}»',
+                     'why': f'Funciona en {len(chans)} canales de tu tema y vos todavía no lo hiciste.',
+                     'own': None, 'niche': {'ratio': r_n, 'verdict': 'apoya', 'n': len(others), 'n_yes': n_n},
+                     'examples': [_ex(x) for x in ex_n], 'own_examples': [], 'score': round(math.log(r_n) * 0.8, 3)})
+        if sum(1 for a in acts if a['kind'] == 'tema nuevo') >= 2:
+            break
+
+    # ---- duración
+    def bucket(sec):
+        for label, lo, hi in (('menos de 8 min', 180, 480), ('8 a 15 min', 480, 900), ('15 a 30 min', 900, 1800), ('más de 30 min', 1800, 10 ** 9)):
+            if sec is not None and lo < sec <= hi:
+                return label
+    def by_bucket(items):
+        g = {}
+        for x in items:
+            b = bucket(x.get('duration_s'))
+            if b:
+                g.setdefault(b, []).append(x['perf'])
+        return {b: (median(v), len(v)) for b, v in g.items() if len(v) >= 3}
+    bo, bn = by_bucket(own), by_bucket(others)
+    if bo:
+        best = max(bo, key=lambda b: bo[b][0])
+        rest_o = median([x['perf'] for x in own if bucket(x.get('duration_s')) not in (best, None)])
+        r_own = round(bo[best][0] / rest_o, 2) if rest_o else None
+        rest_n = median([x['perf'] for x in others if bucket(x.get('duration_s')) not in (best, None)])
+        r_n = round(bn[best][0] / rest_n, 2) if best in bn and rest_n else None
+        share = sum(1 for v in recent if bucket(v.get('duration_s')) == best) / len(recent) if recent else 1
+        if r_own and r_own >= 1.25 and share < 0.6 and (r_n is None or r_n >= 0.9):
+            ex_n = sorted([x for x in others if bucket(x.get('duration_s')) == best and x['perf'] >= 1], key=lambda x: -x['perf'])[:4]
+            acts.append({'id': 'duracion', 'kind': 'duración', 'area': 'duración', 'title': f'Apuntá a videos de {best}',
+                         'why': f'Solo {round(share * 100)}% de tus últimos videos dura eso.',
+                         'own': {'ratio': r_own, 'verdict': 'apoya', 'n': len(own), 'n_yes': bo[best][1]},
+                         'niche': {'ratio': r_n, 'verdict': 'apoya', 'n': len(others), 'n_yes': bn[best][1]} if r_n and r_n > 1 else None,
+                         'examples': [_ex(x) for x in ex_n], 'own_examples': [],
+                         'score': round((1 - share) * (math.log(r_own) + (math.log(r_n) if r_n and r_n > 1 else 0)), 3)})
+
+    for a in acts:
+        a['level'] = 'alta' if a['own'] and a['niche'] else 'media'
+    acts.sort(key=lambda a: (-(a['own'] is not None and a['niche'] is not None), -a['score']))
+    # variedad: como mucho 2 acciones por área
+    out, per = [], {}
+    for a in acts:
+        if per.get(a['area'], 0) >= 2:
+            continue
+        per[a['area']] = per.get(a['area'], 0) + 1
+        out.append(a)
+    return out[:6]
+
+
+def look_alikes(own_top, others, k=8):
+    """Miniaturas de otros canales que rinden bien y se parecen en estética a los éxitos del canal."""
+    ref = [v['thumb'] for v in own_top if v.get('thumb')]
+    good = [x for x in others if x.get('thumb') and x['perf'] >= 1.3]
+    if not good:
+        return []
+    keys = ('brightness', 'saturation', 'colorfulness', 'contrast_small', 'edge_density')
+    spread = {kk: (st.pstdev([x['thumb'][kk] for x in good]) or 1) for kk in keys}
+    centre = {kk: median([t[kk] for t in ref]) for kk in keys} if ref else None
+
+    def dist(x):
+        if not centre:
+            return 0
+        return math.sqrt(sum(((x['thumb'][kk] - centre[kk]) / spread[kk]) ** 2 for kk in keys) / len(keys))
+    near = [x for x in good if dist(x) <= 1.2]
+    pool_ = near if len(near) >= 4 else good  # primero las de estética parecida; si son pocas, las que mejor rinden
+    scored = sorted(pool_, key=lambda x: -(x['perf'] / (1 + dist(x))))
+    out, chans = [], {}
+    for x in scored:
+        c = x.get('channel_title') or x['id']
+        if chans.get(c, 0) >= 2:
+            continue
+        chans[c] = chans.get(c, 0) + 1
+        out.append(dict(_ex(x), similarity=round(1 / (1 + dist(x)), 2)))
+        if len(out) >= k:
+            break
+    return out

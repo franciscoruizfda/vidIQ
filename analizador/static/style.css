@@ -509,3 +509,20 @@ h2.sec { font-size: 1.55rem; margin-top: 2.4rem; }
 .areas { margin-bottom: 1.2rem; }
 #kwmore { margin-top: .8rem; }
 .pats + .cols2, .hits + .cols2 { margin-top: 1rem; }
+
+/* acciones con prueba */
+.proofs { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
+.pf { display: inline-flex; align-items: center; gap: .35rem; background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .07);
+  border-radius: 999px; padding: .2rem .65rem; font-size: .82rem; color: var(--muted); }
+.pf b { color: var(--good); font-size: .95rem; }
+.pf.bad b { color: var(--bad); }
+.pf .ic { color: var(--accent2); }
+.pat .pf { align-self: flex-start; }
+.exstrip { display: grid; grid-template-columns: repeat(3, 1fr); gap: .45rem; margin-top: .5rem; }
+.mx { display: flex; flex-direction: column; gap: .2rem; color: var(--muted); text-decoration: none; min-width: 0; }
+.mximg { position: relative; display: block; }
+.mximg img { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 8px; display: block; background: var(--panel2); }
+.mximg .xbadge { font-size: .8rem; top: .25rem; left: .25rem; padding: 0 .35rem; }
+.mx small { font-size: .72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx:hover img { outline: 2px solid var(--accent2); }
+.bigrec.action h3 { font-size: 1.15rem; }

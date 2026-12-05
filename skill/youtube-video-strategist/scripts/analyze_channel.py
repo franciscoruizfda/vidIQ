@@ -22,6 +22,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import analyze_thumbnail as thumbs  # noqa: E402
+import channel_niche  # noqa: E402
 import evidence  # noqa: E402
 import textkit as tk  # noqa: E402
 import ytlib  # noqa: E402
@@ -107,6 +108,14 @@ def run(ref, out, limit=50, progress=None, include_shorts=False):
     say('miniaturas', 'running', 'Descargando miniaturas…')
     fetch_thumbs(out, videos)
     say('miniaturas', 'ok', '')
+    say('nicho', 'running', 'Buscando videos de otros canales del mismo tema…')
+    try:
+        base = [dict(v) for v in videos if v.get('views') is not None]
+        _group(base)
+        niche = channel_niche.collect(out, meta, base, include_shorts=include_shorts)
+        say('nicho', 'ok', f"{len(niche['videos'])} videos de otros canales ({len(niche['queries'])} búsquedas)")
+    except Exception as exc:  # el análisis del canal sirve igual sin el nicho
+        say('nicho', 'error', f'No se pudo armar la comparación con otros canales: {exc}')
     say('análisis', 'running', '')
     res = build(out)
     save(out, res)
@@ -282,10 +291,25 @@ def build(folder):
         m['hit_phrases'] = [(p, n) for p, n in tk.top_phrases(top_t, limit=12) if tk.norm(p) not in rest][:8]
         m['title_len'] = {'top': median([len(v['title']) for v in ranked[:q]]), 'bottom': median([len(v['title']) for v in ranked[-q:]])}
 
+    # ---- otros canales del mismo tema: acciones con prueba y miniaturas parecidas que funcionan
+    npath = os.path.join(folder, 'niche.json')
+    res_actions, m['look_alikes'], m['niche'] = [], [], None
+    if os.path.exists(npath):
+        niche = ytlib.load_json(npath)
+        others = channel_niche.niche_items(niche, main)
+        chans = {x.get('channel_title') for x in others if x.get('channel_title')}
+        m['niche'] = {'n': len(others), 'n_channels': len(chans), 'queries': niche.get('queries', [])}
+        for ev in patterns:
+            nev = evidence.evaluate(ev['rule'], others, None)
+            if nev and nev.get('ratio'):
+                ev['niche'] = {'ratio': nev['ratio'], 'verdict': nev['verdict'], 'n': nev['n_yes'] + nev['n_no'],
+                               'examples': nev['examples'][:3] if nev['verdict'] == 'apoya' else nev['counter'][:3]}
+        res_actions = channel_niche.actions(items, others, m)
+        m['look_alikes'] = channel_niche.look_alikes([v for v in ranked[:6]], others)
     m['score'] = _score(m, f)
     order = {'alta': 0, 'media': 1, 'baja': 2, 'info': 3, 'ok': 4}
     recs = sorted([x for x in f if x['level'] in ('alta', 'media', 'baja')], key=lambda x: order[x['level']])
-    return {'type': 'channel', 'channel': meta, 'metrics': m, 'recommendations': recs,
+    return {'type': 'channel', 'channel': meta, 'metrics': m, 'actions': res_actions, 'recommendations': recs,
             'strengths': [x for x in f if x['level'] == 'ok'], 'observations': [x for x in f if x['level'] == 'info'],
             'generated_at': ytlib.now_utc().isoformat(timespec='seconds')}
 
@@ -318,8 +342,20 @@ def render(res):
          f"- Mediana de vistas ({m['main_group']}): {fmt(m.get('median_views'))}"
          + (f" · {fmt(m.get('per_week_90d'))} videos por semana (90 días) · último hace {fmt(m.get('days_since_last'))} días"
             if m.get('days_since_last') is not None else ''), '']
+    if res.get('actions'):
+        nm = m.get('niche') or {}
+        L.append(f"## Hacé esto primero (con prueba en tu canal y en {nm.get('n_channels', 0)} canales del mismo tema)")
+        for i, a in enumerate(res['actions'], 1):
+            ev = []
+            if a.get('own'):
+                ev.append(f"en tu canal {a['own']['ratio']}×")
+            if a.get('niche'):
+                ev.append(f"en otros canales del tema {a['niche']['ratio']}×")
+            L.append(f"{i}. **{a['title']}.** {a['why']} ({' · '.join(ev)})")
+            L += [f"   - Ejemplo: {x['title']} ({x.get('channel') or 'tu canal'}, {x['perf']}×) {x['url']}" for x in a['examples'][:2]]
+        L.append('')
     if res['recommendations']:
-        L.append('## Qué cambiar')
+        L.append('## Señales del canal')
         for r in res['recommendations']:
             L.append(f"- **[{r['level']} · {r['area']}]** {r['msg']} → {r['action']}")
         L.append('')

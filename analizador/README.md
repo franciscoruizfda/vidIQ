@@ -35,6 +35,9 @@ plegado en «Por qué».
 - **Un canal**: pegás el enlace o el @ del canal (sin ningún video). Revisa sus últimos 30, 50 o 100 videos largos (los Shorts solo si marcás «Incluir Shorts») y muestra
   ritmo de subida, tendencia, sus éxitos (cuántas veces la mediana), qué patrones de título y miniatura rinden más
   en ese canal, la duración y el día que mejor le van, y miniaturas de éxitos frente a las que menos rinden.
+  Además busca videos de otros canales del mismo tema: «Hacé esto primero» trae de 3 a 6 acciones respaldadas por
+  el canal y por esos otros canales, con miniaturas de ejemplo, y hay una sección de miniaturas de otros canales que
+  funcionan y se parecen a las de tus éxitos.
 - **Palabras clave**: autocompletado de YouTube expandido, ordenado por cuántas veces aparece cada frase.
 - **Carga manual**: si la descarga falla, pegás título, cifras, descripción, transcripción y competidores.
 - **Copiar pedido para Claude**: copia el informe con las instrucciones para que Claude (con la skill) escriba
