@@ -439,6 +439,7 @@ def new_topics(own, others, common=(), min_ratio=1.4):
         else:
             clusters.append(set(ids))
     own_stems = [evidence.stems(v.get('title')) for v in own]
+    case = Casing([x.get('title') for x in list(own) + list(others)])
     out = []
     for cl in clusters:
         vids = [x for x in others if x['id'] in cl]
@@ -447,7 +448,7 @@ def new_topics(own, others, common=(), min_ratio=1.4):
             continue
         r = median([x['perf'] for x in vids]) / (median(rest) or 1)
         chans = {x.get('channel_title') for x in vids if x.get('channel_title')}
-        label = _idea_label(vids, skip)
+        label = case.text(_idea_label(vids, skip), first=False)  # con tildes: «configuración»
         if r < min_ratio or len(chans) < 2 or len(label.split()) < 2:
             continue
         ls = evidence.stems(label)
@@ -693,9 +694,9 @@ def _short(title, limit=56):
 
 
 # fórmulas: todas empiezan por el tema y llevan UNA palabra de énfasis (lo que rinde en el canal y en el nicho)
-TEMPLATES = ['{P}: lo que NADIE te cuenta', '{P}: 5 claves que tenés que SABER', '{P}: ¿vale la pena? Lo PROBÉ',
-             '{P} explicado FÁCIL, paso a paso', '{P}: los ERRORES que más se repiten', '{P}: guía rápida para MEJORAR']
-EVENT_TEMPLATES = ['{P}: así se VIVIÓ', '{P}: lo que NADIE vio', '{P}: las jugadas CLAVE', '{P}: quién GANÓ y por qué',
+TEMPLATES = ['{P}: lo que NADIE te cuenta', '{P}: 5 claves que tenés que SABER', '{P}: lo que usan los PROS',
+             '{P}: guía FÁCIL paso a paso', '{P}: los ERRORES que más se repiten', '{P}: guía rápida para MEJORAR']
+EVENT_TEMPLATES = ['{P}: así se VIVIÓ', '{P}: lo que NADIE vio', '{P}: las jugadas CLAVE', '{P}: reacción y ANÁLISIS',
                    '{P}: lo MEJOR en 10 minutos']
 EVENT = {'mundial', 'final', 'finales', 'torneo', 'copa', 'fncs', 'campeonato', 'liga', 'temporada', 'evento', 'actualizacion',
          'update', 'parche', 'season', 'cup', 'major', 'clasificatoria', 'clasificatorias', 'mundiales', 'competencia',
@@ -737,6 +738,8 @@ def _thumb_text(src_title, phrase, skip, case):
             ws = [w for w in src if ok(w)]
             return [w for w in ws if tk.stem(tk.strip_accents(w.lower())) not in skip] or ws  # sin el tema de todo el canal, si queda algo
         ws = words(re.findall(WORD, phrase or '') or toks)
+        nouns = [w for w in ws if not INFINITIVE.match(w.lower())]
+        ws = nouns if len(nouns) >= 2 else ws  # «TIENDA GRATIS» dice más que «CONSEGUIR TIENDA»
         if len(ws) < 2:  # una sola palabra no dice nada: tomar las del título original
             ws = words(toks) if len(words(toks)) >= 2 else ws
         pick = ws
