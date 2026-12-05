@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent
 SCRIPTS = ROOT.parent / 'skill' / 'youtube-video-strategist' / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 import analyze_thumbnail  # noqa: E402
+import analyze_channel  # noqa: E402
 import analyze_video  # noqa: E402
 import compare_variants  # noqa: E402
 import evidence  # noqa: E402
@@ -41,6 +42,7 @@ FILES = {'thumbnail.jpg', 'thumb_mobile.png', 'thumb_small.png', 'thumb_gray.png
          'report.md', 'analysis.json', 'transcript.json', 'video.json', 'channel.json', 'competitors.json',
          'variants.json', 'niche.json', 'owner.json'}
 RID = re.compile(r'^[\w-]{11}-\d{8}-\d{6}$')
+CRID = re.compile(r'^UC[\w-]{22}-\d{8}-\d{6}$')
 
 
 class AppError(Exception):
@@ -52,6 +54,8 @@ class Lupa:
         self.data = Path(data)
         self.reports = self.data / 'analisis'
         self.reports.mkdir(parents=True, exist_ok=True)
+        self.channel_reports = self.data / 'canales'
+        self.channel_reports.mkdir(parents=True, exist_ok=True)
         self.config_path = self.data / 'config.json'
         self.token = secrets.token_urlsafe(24)
         self.jobs = {}
@@ -180,6 +184,85 @@ class Lupa:
         return rid
 
     # ------------------------------------------------------------ trabajos
+    # ------------------------------------------------------------ canales
+    def channel_folder(self, crid):
+        if not CRID.match(crid or ''):
+            raise AppError('Informe de canal no válido.')
+        path = self.channel_reports / crid
+        if not path.is_dir():
+            raise AppError('Informe de canal no encontrado.')
+        return path
+
+    def list_channels(self):
+        out = []
+        for p in sorted(self.channel_reports.iterdir(), reverse=True):
+            a = p / 'channel_analysis.json'
+            if not (p.is_dir() and CRID.match(p.name) and a.exists()):
+                continue
+            try:
+                res = json.loads(a.read_text(encoding='utf-8'))
+            except ValueError:
+                continue
+            m = res.get('metrics', {})
+            top = (m.get('top') or [{}])[0].get('id')
+            out.append({'id': p.name, 'title': res['channel'].get('title'), 'subscribers': res['channel'].get('subscribers'),
+                        'n': m.get('n'), 'score': m.get('score'), 'created': res.get('generated_at'),
+                        'thumb': top if top and (p / 'thumbs' / f'{top}.jpg').exists() else None})
+        return out
+
+    def channel_report(self, crid):
+        path = self.channel_folder(crid)
+        res = json.loads((path / 'channel_analysis.json').read_text(encoding='utf-8'))
+        res['thumbs'] = sorted(p.stem for p in (path / 'thumbs').glob('*.jpg')) if (path / 'thumbs').is_dir() else []
+        res['id'] = crid
+        return res
+
+    def start_channel(self, body):
+        ref = (body.get('channel') or '').strip()
+        if not ref or ' ' in ref:
+            raise AppError('Pegá el enlace del canal, su @handle o su ID (UC…).')
+        if re.search(r'(watch\?v=|youtu\.be/|/shorts/)', ref):
+            raise AppError('Ese es el enlace de un video. Para un canal usá el enlace del canal o su @handle.')
+        jid = secrets.token_hex(6)
+        job = {'id': jid, 'kind': 'channel', 'status': 'queued', 'steps': [], 'report': None, 'error': None,
+               'url': ref, 'started': time.time()}
+        with self.lock:
+            self.jobs[jid] = job
+
+        def progress(name, state, detail):
+            with self.lock:
+                for st_ in job['steps']:
+                    if st_['step'] == name:
+                        st_.update(status=state, detail=detail)
+                        break
+                else:
+                    job['steps'].append({'step': name, 'status': state, 'detail': detail})
+
+        def work():
+            with self.busy:
+                job['status'] = 'running'
+                tmp = self.channel_reports / f'tmp-{jid}'
+                try:
+                    res = analyze_channel.run(ref, str(tmp), int(body.get('limit') or 50), progress)
+                    cid = res['channel'].get('id') or ''
+                    if not re.fullmatch(r'UC[\w-]{22}', cid):
+                        raise ytlib.FetchError('No se pudo identificar el canal.')
+                    when = dt.datetime.now()
+                    for _ in range(120):
+                        crid = f"{cid}-{when.strftime('%Y%m%d-%H%M%S')}"
+                        if not (self.channel_reports / crid).exists():
+                            break
+                        when += dt.timedelta(seconds=1)
+                    tmp.rename(self.channel_reports / crid)
+                    job.update(status='done', report=crid)
+                except Exception as exc:  # nunca dejar el trabajo colgado
+                    shutil.rmtree(tmp, ignore_errors=True)
+                    msg = str(exc) if isinstance(exc, (ytlib.FetchError, AppError)) else f'{type(exc).__name__}: {exc}'
+                    progress('error', 'error', msg)
+                    job.update(status='error', error=msg)
+        threading.Thread(target=work, daemon=True).start()
+        return job
+
     def start(self, body):
         url = (body.get('url') or '').strip()
         try:
@@ -360,6 +443,22 @@ def make_handler(app, port):
                                      else 'text/css; charset=utf-8')
                 if path == '/api/status':
                     return self.send(app.status())
+                if path == '/api/channels':
+                    return self.send(app.list_channels())
+                m = re.fullmatch(r'/api/channels/([\w-]+)', path)
+                if m:
+                    return self.send(app.channel_report(m.group(1)))
+                m = re.fullmatch(r'/cfiles/([\w-]+)/thumbs/([\w-]{11})\.jpg', path)
+                if m:
+                    f = app.channel_folder(m.group(1)) / 'thumbs' / f'{m.group(2)}.jpg'
+                    if not f.exists():
+                        return self.send({'error': 'No encontrado'}, 404)
+                    return self.send(f.read_bytes(), mime='image/jpeg')
+                m = re.fullmatch(r'/cfiles/([\w-]+)/channel_report\.md', path)
+                if m:
+                    f = app.channel_folder(m.group(1)) / 'channel_report.md'
+                    return self.send(f.read_bytes(), mime='text/markdown; charset=utf-8',
+                                     extra={'Content-Disposition': f'attachment; filename="{m.group(1)}.md"'})
                 if path == '/api/reports':
                     return self.send(app.list_reports())
                 m = re.fullmatch(r'/api/reports/([\w-]+)', path)
@@ -459,6 +558,12 @@ def make_handler(app, port):
                     except ytlib.FetchError as exc:
                         raise AppError(str(exc)) from None
                     return self.send(rows)
+                if path == '/api/channel':
+                    return self.send(app.start_channel(data))
+                m = re.fullmatch(r'/api/channels/([\w-]+)/delete', path)
+                if m:
+                    shutil.rmtree(app.channel_folder(m.group(1)))
+                    return self.send({'ok': True})
                 m = re.fullmatch(r'/api/reports/([\w-]+)/compare', path)
                 if m:
                     return self.send(app.compare(m.group(1), data))

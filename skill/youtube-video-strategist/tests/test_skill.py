@@ -17,6 +17,7 @@ import manual_input  # noqa: E402
 import fetch_channel  # noqa: E402
 import ytlib  # noqa: E402
 import compare_variants  # noqa: E402
+import analyze_channel  # noqa: E402
 
 NOW = dt.datetime.now(dt.timezone.utc)
 
@@ -256,6 +257,55 @@ class SkillTest(unittest.TestCase):
         self.assertIn('«pan en olla de hierro»', msgs)
         self.assertNotIn('«pan casero sin amasar»', msgs)
         self.assertTrue(P['metrics']['suggested_from'][0]['url'].endswith('zzzzzzzzzzz'))
+
+
+def make_channel_fixture(folder, n=40):
+    """Canal sintético: cada 5.º video rinde mucho más y tiene miniatura clara."""
+    now = dt.datetime.now(dt.timezone.utc)
+    videos = []
+    for i in range(n):
+        hit = i % 5 == 0 and i
+        videos.append({'id': f'v{i:010d}', 'url': f'https://www.youtube.com/watch?v=v{i:010d}',
+                       'title': f'Abrí {i} cofres en una partida' if hit else 'ROMPÍ EL RÉCORD DE COFRES EN FORTNITE',
+                       'published_at': (now - dt.timedelta(days=4 * i + 3)).isoformat(),
+                       'duration_s': 45 if i % 7 == 0 else 600 + 60 * i, 'views': 60000 + 1000 * i if hit else 9000 + 300 * (i % 9)})
+    ytlib.save_json(os.path.join(folder, 'channel.json'), {'channel': {'id': 'UC' + 'x' * 22, 'title': 'Canal', 'subscribers': 50000},
+                                                         'videos': videos})
+    try:
+        from PIL import Image
+    except ImportError:
+        return
+    os.makedirs(os.path.join(folder, 'thumbs'), exist_ok=True)
+    for i, v in enumerate(videos):
+        light = i % 5 == 0 and i
+        Image.new('RGB', (320, 180), (240, 210, 40) if light else (25, 25, 30)).save(os.path.join(folder, 'thumbs', v['id'] + '.jpg'))
+
+
+class ChannelAnalysisTest(unittest.TestCase):
+    def test_build(self):
+        d = tempfile.mkdtemp()
+        try:
+            make_channel_fixture(d)
+            res = analyze_channel.build(d)
+            analyze_channel.save(d, res)
+            m = res['metrics']
+            self.assertEqual(res['type'], 'channel')
+            self.assertEqual(m['n'], 40)
+            self.assertTrue(0 <= m['score'] <= 10)
+            self.assertGreaterEqual(m['top'][0]['perf'], m['top'][-1]['perf'])
+            self.assertTrue(m['top'][0]['title'].startswith('Abrí'))
+            self.assertTrue(m['durations'] and m['weekdays'])
+            self.assertIn('change', m['trend'])
+            for f in res['recommendations'] + res['strengths'] + res['observations']:
+                self.assertIn(f['level'], ('alta', 'media', 'baja', 'ok', 'info'))
+                self.assertTrue(f['msg'])
+            if os.path.isdir(os.path.join(d, 'thumbs')):
+                rules = {p['rule']: p for p in m['patterns']}
+                self.assertEqual(rules['thumb_dark']['verdict'], 'apoya')
+                self.assertGreater(m['thumb_profile']['brightness']['top'], m['thumb_profile']['brightness']['bottom'])
+            self.assertTrue(os.path.exists(os.path.join(d, 'channel_report.md')))
+        finally:
+            shutil.rmtree(d)
 
 
 if __name__ == '__main__':

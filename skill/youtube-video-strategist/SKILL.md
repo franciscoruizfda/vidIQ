@@ -12,7 +12,7 @@ La skill incluye scripts (`scripts/`) que obtienen datos públicos y calculan m�
 ## Elegir el trabajo
 
 - **Análisis profundo de un video público** (propio o ajeno): flujo completo de abajo.
-- **Diagnóstico de canal:** `fetch_channel.py` + outliers + patrones de títulos; con exportaciones de Analytics si las hay.
+- **Diagnóstico de canal:** `analyze_channel.py` (canal completo, sin video: ritmo, tendencia, éxitos, patrones de título y miniatura que rinden en ese canal, duración y día) o `fetch_channel.py` + outliers; con exportaciones de Analytics si las hay.
 - **Prepublicación:** evaluar idea, título, miniatura, guion o montaje; proponer variantes y un experimento.
 - **Investigación de tema / palabras clave:** `keyword_suggestions.py` + `search_videos.py` + `competencia-y-outliers.md`.
 - **Planificación:** lista priorizada de videos con promesa, evidencia, esfuerzo y criterio de éxito.
@@ -52,6 +52,12 @@ Genera `video.json`, `thumbnail.jpg` y `transcript.json`. Lee el resumen de acce
 python3 scripts/fetch_channel.py "<url del canal o @handle>" --out analisis/ID --limit 50
 python3 scripts/fetch_channel.py --from-export historial-canal-lab.json --out analisis/ID   # canal propio
 ```
+Para diagnosticar un canal entero sin un video concreto:
+```bash
+python3 scripts/analyze_channel.py "<url del canal o @handle>" --out analisis/canal-ID --limit 50
+```
+Genera `channel_analysis.json` y `channel_report.md` (los patrones salen de comparar los videos del propio canal entre sí).
+
 La exportación de la aplicación Canal Lab (`app/` del repositorio) agrega métricas autorizadas del propietario (porcentaje medio visto, duración media) y el análisis las compara con la mediana del canal.
 
 **3. Competencia** (misma intención de búsqueda; elige la frase clave con el título y, si hace falta, el paso 4)

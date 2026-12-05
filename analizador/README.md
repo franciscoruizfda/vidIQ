@@ -20,9 +20,16 @@ Para cerrar: Ctrl+C en la ventana de la Terminal. Otro puerto: `python3 server.p
 
 ## Qué podés hacer
 
-- **Analizar**: pegás el enlace; obtiene datos, miniatura, transcripción, videos del canal y competencia de la búsqueda.
+La pantalla de inicio tiene tres modos: **Un video**, **Un canal** y **Palabras clave**. Los informes se leen como
+una infografía: puntaje, cifras grandes con íconos, «Hacé esto primero» con las 3 acciones principales y el detalle
+plegado en «Por qué».
+
+- **Un video**: pegás el enlace; obtiene datos, miniatura, transcripción, videos del canal y competencia de la búsqueda.
+- **Un canal**: pegás el enlace o el @ del canal (sin ningún video). Revisa sus últimos 30, 50 o 100 videos y muestra
+  ritmo de subida, tendencia, sus éxitos (cuántas veces la mediana), qué patrones de título y miniatura rinden más
+  en ese canal, la duración y el día que mejor le van, y miniaturas de éxitos frente a las que menos rinden.
+- **Palabras clave**: autocompletado de YouTube expandido, ordenado por cuántas veces aparece cada frase.
 - **Carga manual**: si la descarga falla, pegás título, cifras, descripción, transcripción y competidores.
-- **Ideas de palabras clave**: autocompletado de YouTube expandido.
 - **Copiar pedido para Claude**: copia el informe con las instrucciones para que Claude (con la skill) escriba
   variantes de título, conceptos de miniatura y la apertura reescrita.
 - **Prueba A/B/C**: si el video tiene una prueba de títulos o miniaturas activa («Probar y comparar»), Lupa la

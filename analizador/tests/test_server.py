@@ -108,6 +108,32 @@ class ServerTest(unittest.TestCase):
         shutil.rmtree(p1)
         shutil.rmtree(p2)
 
+    def test_channel_report_routes(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'skill', 'youtube-video-strategist', 'tests'))
+        import test_skill
+        crid = 'UC' + 'x' * 22 + '-20261205-120000'
+        folder = os.path.join(self.dir, 'canales', crid)
+        os.makedirs(folder)
+        test_skill.make_channel_fixture(folder)
+        res = server.analyze_channel.build(folder)
+        server.analyze_channel.save(folder, res)
+        code, body = self.req('/api/channels')
+        self.assertEqual(code, 200)
+        listed = json.loads(body)
+        self.assertEqual(listed[0]['id'], crid)
+        code, body = self.req('/api/channels/' + crid)
+        rep = json.loads(body)
+        self.assertEqual(rep['id'], crid)
+        self.assertEqual(rep['metrics']['n'], 40)
+        if rep['thumbs']:
+            self.assertEqual(self.req(f"/cfiles/{crid}/thumbs/{rep['thumbs'][0]}.jpg")[0], 200)
+        self.assertEqual(self.req(f'/cfiles/{crid}/channel_report.md')[0], 200)
+        self.assertEqual(self.req('/api/channels/../../etc')[0], 404)
+        code, body = self.req('/api/channel', {'channel': 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'})
+        self.assertEqual(code, 400)
+        self.assertEqual(self.req(f'/api/channels/{crid}/delete', {})[0], 200)
+        self.assertFalse(os.path.exists(folder))
+
     def test_protections(self):
         self.assertEqual(self.req('/api/manual', {'title': 'x'}, token='mal')[0], 403)
         self.assertEqual(self.req('/api/status', headers={'Host': 'evil.example'})[0], 403)
