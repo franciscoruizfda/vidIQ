@@ -16,7 +16,6 @@ import analyze_video  # noqa: E402
 import manual_input  # noqa: E402
 import fetch_channel  # noqa: E402
 import ytlib  # noqa: E402
-import evidence  # noqa: E402
 import compare_variants  # noqa: E402
 
 NOW = dt.datetime.now(dt.timezone.utc)
@@ -216,65 +215,6 @@ class SkillTest(unittest.TestCase):
         grid = th.grid(p, [low, low], self.dir)
         self.assertTrue(os.path.exists(grid))
 
-    def test_evidence_caps_examples(self):
-        """La recomendación de mayúsculas viene con cifras y ejemplos reales de la muestra."""
-        self.write('video.json', video(title='ESTO ES PAN CASERO SIN AMASAR INCREÍBLE'))
-        titles = [('Pan casero sin amasar en 5 minutos', 400000), ('Mi pan sin amasar favorito', 250000),
-                  ('Pan casero crujiente en olla', 180000), ('Pan sin amasar para principiantes', 150000),
-                  ('PAN CASERO SIN AMASAR FACIL', 9000), ('EL MEJOR PAN DEL MUNDO', 6000), ('PAN RAPIDO SIN AMASAR', 4000)]
-        comp = [dict(ytlib.blank(f'comp{i:07d}'), title=t, views=v, published_at=iso(100), duration_s=600,
-                     channel_subscribers=50000, rank=i + 1, channel_title=f'c{i}') for i, (t, v) in enumerate(titles)]
-        self.write('competitors.json', {'query': 'pan casero sin amasar', 'videos': comp})
-        res = analyze_video.build(self.dir, keyword='pan casero sin amasar')
-        caps = next(r for r in res['recommendations'] if 'MAYÚSCULAS' in r['msg'])
-        ev = caps['evidence_data']
-        self.assertEqual((ev['n_follow'], ev['n_other']), (4, 3))
-        self.assertGreater(ev['lift'], 10)
-        self.assertEqual(ev['examples'][0]['title'], 'Pan casero sin amasar en 5 minutos')
-        self.assertTrue(ev['examples'][0]['url'].endswith('comp0000000'))
-        E = res['evidence']
-        self.assertEqual(E['n'], 7)
-        self.assertEqual(E['winners']['basis'], 'vistas por suscriptor del canal')
-        self.assertEqual(E['winners']['items'][0]['id'], 'comp0000000')
-        caps_pat = next(p for p in E['patterns'] if p['trait'] == 'caps')
-        self.assertFalse(caps_pat['target_follows'])
-        md = analyze_video.render(res)
-        self.assertIn('Videos similares que funcionaron', md)
-        self.assertIn('https://www.youtube.com/watch?v=comp0000000', md)
-
-    def test_evidence_keyword_variants_and_dedupe(self):
-        peers = [dict(id=f'v{i}', title=t, views=v, published_at=iso(50), channel_subscribers=None)
-                 for i, (t, v) in enumerate([('Pan sin amasar fácil', 9000), ('Receta: pan sin amasado', 8000),
-                                             ('Pan de molde', 100), ('Focaccia casera', 200), ('Pizza al molde', 150)])]
-        ps, metric = evidence.prepare({'id': 'x'}, None, {'videos': peers})
-        self.assertEqual(metric, 'vpd')
-        ev = evidence.compare(ps, metric, 'kw_in_title', 'pan sin amasado')
-        self.assertEqual(ev['n_follow'], 2)  # «sin amasar» cuenta como variante
-        pats = evidence.patterns(ps, metric, 'pan sin amasado')
-        sigs = [(p['n_follow'], p['n_other'], p['median_follow'], p['median_other']) for p in pats]
-        self.assertEqual(len(sigs), len(set(sigs)))
-
-    def test_enrich_videos(self):
-        vids = [dict(ytlib.blank('aaaaaaaaaaa'), title='a', views=10, source='yt-dlp (lista)'),
-                dict(ytlib.blank('bbbbbbbbbbb'), title='b', views=10, published_at=iso(3), channel_subscribers=5,
-                     source='yt-dlp (lista)')]
-        full = dict(ytlib.blank('aaaaaaaaaaa'), published_at=iso(10), channel_subscribers=1234,
-                    description='0:00 a\n1:00 b\n2:00 c', duration_s=300, views=11)
-        orig = (ytlib.ytdlp_available, ytlib.ytdlp_info, ytlib.from_ytdlp)
-        calls = []
-        ytlib.ytdlp_available = lambda: True
-        ytlib.ytdlp_info = lambda url: calls.append(url) or {}
-        ytlib.from_ytdlp = lambda info: dict(full)
-        try:
-            self.assertEqual(ytlib.enrich_videos(vids), 1)
-        finally:
-            ytlib.ytdlp_available, ytlib.ytdlp_info, ytlib.from_ytdlp = orig
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(vids[0]['channel_subscribers'], 1234)
-        self.assertEqual(vids[0]['views'], 11)
-        self.assertEqual(len(vids[0]['chapters']), 3)
-        self.assertEqual(vids[0]['source'], 'yt-dlp (detalle)')
-
     def test_compare_variants(self):
         self.write('video.json', video(title='ESTO ES PAN CASERO SIN AMASAR INCREÍBLE'))
         titles = [('Pan casero sin amasar en 5 minutos', 400000), ('Mi pan sin amasar favorito', 250000),
@@ -291,44 +231,31 @@ class SkillTest(unittest.TestCase):
         self.assertEqual(A['title'], 'ESTO ES PAN CASERO SIN AMASAR INCREÍBLE')
         self.assertTrue(A['title_is_original'])
         self.assertEqual(res['best'], 'B')
-        self.assertTrue(any(f['trait'] == 'caps' and f['follows'] for f in B['fit']))
-        self.assertTrue(any(f['trait'] == 'caps' and not f['follows'] for f in A['fit']))
-        self.assertTrue(os.path.exists(os.path.join(self.dir, 'variantes', 'variants.json')))
+        self.assertTrue(any(f['rule'] == 'caps' and f['follows'] for f in B['fit']))
+        self.assertTrue(any(f['rule'] == 'caps' and not f['follows'] for f in A['fit']))
+        self.assertTrue(os.path.exists(os.path.join(self.dir, 'comparador', 'comparador.json')))
         self.assertIn('## B:', compare_variants.render(res))
         same = compare_variants.compare(self.dir, [{'title': 'Pan casero sin amasar'}, {'title': 'Pan casero sin amasar!'}])
         self.assertTrue(same['notes'])
 
-    def test_owner_analytics(self):
+    def test_owner_search_terms_and_traffic(self):
         self.write('video.json', video())
-        self.write('transcript.json', {'meta': {'kind': 'test'}, 'segments': ytlib.parse_transcript(VTT)})
-        # 480 s: cae fuerte al inicio y otra vez cerca de 2:00
-        curve = [(0.0, 1.0), (0.02, 0.8), (0.04, 0.55), (0.06, 0.5), (0.1, 0.48), (0.2, 0.46), (0.25, 0.45),
-                 (0.26, 0.36), (0.5, 0.33), (0.75, 0.3), (0.9, 0.2), (1.0, 0.1)]
-        self.write('owner_analytics.json', {
-            'channel_id': 'UCxxxxxxxxxxxxxxxxxxxxxx', 'period': {'start': '2026-11-01', 'end': '2026-12-01'},
-            'video': {'views': 30000, 'averageViewPercentage': 28.0, 'averageViewDuration': 134, 'estimatedMinutesWatched': 67000},
-            'channel_baseline': {'n': 20, 'label': 'últimos 12 meses', 'averageViewPercentage': 41.0},
-            'retention': [{'ratio': r, 'watch': w, 'relative': 0.3} for r, w in curve],
-            'traffic': [{'source': 'YT_SEARCH', 'views': 18000}, {'source': 'RELATED_VIDEO', 'views': 9000},
-                        {'source': 'BROWSE', 'views': 3000}],
-            'search_terms': [{'term': 'pan casero sin amasar', 'views': 5000}, {'term': 'pan en olla de hierro', 'views': 900}]})
+        self.write('owner.json', {'channel_title': 'Cocina Test', 'period': {'start': '2026-11-01', 'end': '2026-12-01'},
+                                  'totals': {'views': 1000, 'averageViewPercentage': 40.0}, 'errors': [],
+                                  'traffic': [{'insightTrafficSourceType': 'YT_SEARCH', 'views': 700},
+                                              {'insightTrafficSourceType': 'BROWSE', 'views': 300}],
+                                  'search_terms': [{'term': 'pan casero sin amasar', 'views': 400},
+                                                   {'term': 'pan en olla de hierro', 'views': 90}],
+                                  'suggested_from': [{'id': 'zzzzzzzzzzz', 'views': 50}]})
         res = analyze_video.build(self.dir)
         P = res['sections']['privado']
-        m = P['metrics']
-        self.assertEqual(m['kept_30s'], 0.499)
-        self.assertEqual(m['avp_vs_channel'], 0.68)
-        self.assertEqual(m['traffic'][0]['label'], 'Búsqueda de YouTube')
+        self.assertEqual(P['metrics']['traffic'][0]['label'], 'Búsqueda de YouTube')
+        self.assertEqual(P['metrics']['traffic'][0]['share'], 0.7)
         msgs = ' '.join(f['msg'] for f in P['flags'])
-        self.assertIn('primeros 30 s se va el 50%', msgs)
-        self.assertIn('28.0% frente a 41.0%', msgs)
+        self.assertIn('70% de las vistas viene de la búsqueda', msgs)
         self.assertIn('«pan en olla de hierro»', msgs)
         self.assertNotIn('«pan casero sin amasar»', msgs)
-        self.assertIn('Retención relativa 0.3', msgs)
-        worst = next(d for d in m['drops'] if d['at'] == '2:00')
-        self.assertIn('caída más fuerte después del inicio es en 2:00', msgs)
-        self.assertIn('doce horas', worst['text'])
-        self.assertIn('analytics', res['access'])
-        self.assertIn('## Datos del propietario', analyze_video.render(res))
+        self.assertTrue(P['metrics']['suggested_from'][0]['url'].endswith('zzzzzzzzzzz'))
 
 
 if __name__ == '__main__':

@@ -50,8 +50,8 @@ def age_days(v, ref=None):
     return max((ref - pub).total_seconds() / 86400, 0.5)
 
 
-def flag(out, level, area, msg, action=None, evidence=None):
-    out.append({'level': level, 'area': area, 'msg': msg, 'action': action, 'evidence': evidence})
+def flag(out, level, area, msg, action=None, evidence=None, rule=None):
+    out.append({'level': level, 'area': area, 'msg': msg, 'action': action, 'evidence': evidence, 'rule': rule})
 
 
 # ================================================================ palabra clave
@@ -119,27 +119,27 @@ def analyze_title(v, kw, comp):
         m['keyword_char_pos'] = pos if pos >= 0 else None
     if len(t) > 70:
         flag(f, 'media', 'título', f'{len(t)} caracteres: es probable que se corte en búsqueda, sugeridos y móvil.',
-             'Mové lo esencial (tema + gancho) a los primeros ~50 caracteres o acortalo.', m['visible_mobile_aprox'])
+             'Mové lo esencial (tema + gancho) a los primeros ~50 caracteres o acortalo.', m['visible_mobile_aprox'], rule='title_long')
     elif len(t) < 20:
         flag(f, 'media', 'título', f'Título muy corto ({len(t)} caracteres): poco contexto para búsqueda y para el espectador.',
-             'Agregá el tema concreto o el beneficio, sin perder fuerza.')
+             'Agregá el tema concreto o el beneficio, sin perder fuerza.', rule='title_short')
     if kw and not m.get('keyword_in_title'):
         flag(f, 'media', 'seo', f'La palabra clave inferida «{kw}» no aparece literalmente en el título.',
-             'Si el objetivo es búsqueda, incluí la frase como la escribe la gente (usá keyword_suggestions.py).')
+             'Si el objetivo es búsqueda, incluí la frase como la escribe la gente (usá keyword_suggestions.py).', rule='kw_in_title')
     elif kw and m.get('keyword_char_pos', 0) > 40:
         flag(f, 'baja', 'seo', f'La palabra clave aparece tarde en el título (carácter {m["keyword_char_pos"]}).',
-             'Para búsqueda, adelantá la frase clave; para sugeridos, priorizá la curiosidad al inicio.')
+             'Para búsqueda, adelantá la frase clave; para sugeridos, priorizá la curiosidad al inicio.', rule='kw_early')
     if m['caps_ratio'] > 0.5:
         flag(f, 'media', 'título', 'Más de la mitad de las palabras en MAYÚSCULAS.',
-             'Reservá mayúsculas para una o dos palabras de énfasis; todo en mayúsculas se lee peor y parece spam.')
+             'Reservá mayúsculas para una o dos palabras de énfasis; todo en mayúsculas se lee peor y parece spam.', rule='caps')
     if m['clickbait_risk']:
         flag(f, 'media', 'título', 'Fórmulas asociadas a clickbait: ' + ', '.join(m['clickbait_risk']) + '.',
              'Si el video no lo cumple de forma literal, la retención temprana lo castiga. Prometé algo específico y verificable.')
     if not (m['curiosity'] or m['emotion'] or m['has_number'] or m['question'] or m['money']):
         flag(f, 'baja', 'título', 'No hay un disparador evidente (número, resultado, tensión, pregunta, contraste).',
-             'Probá variantes con un resultado concreto, una cifra, un antes/después o una tensión.')
+             'Probá variantes con un resultado concreto, una cifra, un antes/después o una tensión.', rule='trigger')
     if m['emoji'] > 2:
-        flag(f, 'baja', 'título', f"{m['emoji']} emojis en el título.", 'Uno como máximo, si aporta significado.')
+        flag(f, 'baja', 'título', f"{m['emoji']} emojis en el título.", 'Uno como máximo, si aporta significado.', rule='emoji')
     # comparación con competidores
     if comp and comp.get('videos'):
         ct = [c['title'] for c in comp['videos'] if c.get('title')]
@@ -194,13 +194,13 @@ def analyze_description(v, kw):
     elif len(hashtags) > 15:
         flag(f, 'baja', 'seo', f'{len(hashtags)} hashtags: exceso que diluye relevancia.', 'Dejá 2-5 relevantes.')
     elif not hashtags:
-        flag(f, 'baja', 'seo', 'Sin hashtags.', 'Agregá 2-3 hashtags específicos: hasta 3 pueden mostrarse junto al título.')
+        flag(f, 'baja', 'seo', 'Sin hashtags.', 'Agregá 2-3 hashtags específicos: hasta 3 pueden mostrarse junto al título.', rule='hashtags')
     if (v.get('duration_s') or 0) >= 300:
         ch = chapter_check(chapters, v.get('duration_s'))
         m['chapter_check'] = ch
         if not chapters:
             flag(f, 'media', 'estructura', 'Video de más de 5 minutos sin capítulos.',
-                 'Agregá capítulos en la descripción (0:00 primero, al menos 3, cada uno ≥10 s) con títulos descriptivos que incluyan términos de búsqueda.')
+                 'Agregá capítulos en la descripción (0:00 primero, al menos 3, cada uno ≥10 s) con títulos descriptivos que incluyan términos de búsqueda.', rule='chapters')
         elif ch['problems']:
             flag(f, 'media', 'estructura', 'Capítulos con problemas: ' + '; '.join(ch['problems']) + '.',
                  'Corregí las marcas para que YouTube los muestre.')
@@ -378,7 +378,12 @@ def analyze_channel(v, channel):
                 flag(f, 'ok', 'gancho', f"Porcentaje medio visto {t['averageViewPercentage']:.1f}%, {r:.1f}× la mediana del canal.",
                      'Usá su estructura de apertura y ritmo como plantilla.')
     out = m.get('outlier_vs_older') or m.get('outlier_vs_median')
-    if out is not None:
+    if out is not None and target_age is not None and target_age < 7 and not m.get('outlier_vs_older'):
+        # un video de horas o días contra vistas de toda la vida de los demás no es comparable
+        flag(f, 'info', 'canal', f'El video tiene {target_age:.1f} días: compararlo con las vistas acumuladas del canal '
+             f'({out}× la mediana) todavía no dice nada.',
+             'Volvé a analizarlo después de 7 días, o conectá tu cuenta de Google para ver sus primeras horas frente a otros videos.')
+    elif out is not None:
         if out >= 3:
             flag(f, 'ok', 'canal', f'Rinde {out}× la mediana del canal: es un outlier positivo.',
                  'Estudiá qué lo diferenció (tema, título, miniatura, momento) y producí variaciones de ese ángulo.')
@@ -609,134 +614,6 @@ def analyze_transcript(v, segs, kw):
 
 # ================================================================ miniatura
 
-# ================================================================ datos del propietario
-
-TRAFFIC_LABEL = {'YT_SEARCH': 'Búsqueda de YouTube', 'RELATED_VIDEO': 'Videos sugeridos', 'SUBSCRIBER': 'Feed de suscripciones',
-                 'BROWSE': 'Inicio y otras funciones de exploración', 'EXT_URL': 'Externas', 'NO_LINK_OTHER': 'Directo o desconocido',
-                 'PLAYLIST': 'Playlists', 'YT_CHANNEL': 'Páginas del canal', 'NOTIFICATION': 'Notificaciones',
-                 'SHORTS': 'Feed de Shorts', 'END_SCREEN': 'Pantallas finales', 'ANNOTATION': 'Tarjetas y anotaciones',
-                 'YT_OTHER_PAGE': 'Otras páginas de YouTube', 'HASHTAGS': 'Hashtags', 'ADVERTISING': 'Publicidad',
-                 'CAMPAIGN_CARD': 'Tarjetas de campaña', 'SOUND_PAGE': 'Páginas de sonido', 'LIVE_REDIRECT': 'Redirección de directos',
-                 'PRODUCT_PAGE': 'Páginas de producto', 'IMMERSIVE_LIVE': 'Directos inmersivos', 'VIDEO_REMIXES': 'Remixes'}
-
-
-def analyze_owner(v, owner, segs):
-    """Analytics del propietario (inicio de sesión con Google): retención, fuentes de tráfico y términos de búsqueda."""
-    f, m = [], {'period': owner.get('period'), 'channel_id': owner.get('channel_id')}
-    tot = owner.get('video') or {}
-    m['totals'] = tot
-    dur = v.get('duration_s')
-    base = owner.get('channel_baseline') or {}
-    m['baseline'] = base
-    avp, bavp = tot.get('averageViewPercentage'), base.get('averageViewPercentage')
-    if avp is not None and bavp:
-        r = avp / bavp
-        m['avp_vs_channel'] = round(r, 2)
-        if r < 0.8:
-            flag(f, 'alta', 'gancho', f'Porcentaje medio visto {avp:.1f}% frente a {bavp:.1f}% de mediana en tu canal '
-                 f'({base.get("n")} videos, {base.get("label", "mismo período")}).',
-                 'Mirá en qué momentos cae la curva (abajo) y corregí esos tramos en la edición o en el próximo video.')
-        elif r > 1.2:
-            flag(f, 'ok', 'gancho', f'Porcentaje medio visto {avp:.1f}%, {r:.1f}× la mediana de tu canal.',
-                 'Usá su apertura y su ritmo como plantilla.')
-    # ---- curva de retención
-    ret = [r for r in owner.get('retention') or [] if r.get('ratio') is not None and r.get('watch') is not None]
-    if ret and dur:
-        ret.sort(key=lambda r: r['ratio'])
-        m['retention'] = [{'t': round(r['ratio'] * dur, 1), 'watch': r['watch'], 'relative': r.get('relative')} for r in ret]
-
-        def at(sec):  # interpolación lineal entre los puntos de la curva
-            pts = m['retention']
-            for a, b in zip(pts, pts[1:]):
-                if a['t'] <= sec <= b['t']:
-                    k = (sec - a['t']) / (b['t'] - a['t']) if b['t'] > a['t'] else 0
-                    return a['watch'] + k * (b['watch'] - a['watch'])
-            return None
-        start = m['retention'][0]['watch'] or 1
-        for sec in (30, 60):
-            val = at(sec)
-            if val is not None and dur > sec * 2:
-                m[f'kept_{sec}s'] = round(val / start, 3)
-        k30 = m.get('kept_30s')
-        if k30 is not None:
-            hook = _text(_segments_in([s for s in segs or [] if s.get('start') is not None], 0, 30)) if segs else None
-            if k30 < 0.6:
-                flag(f, 'alta', 'gancho', f'En los primeros 30 s se va el {round((1 - k30) * 100)}% de quienes empiezan el video.',
-                     'Reescribí la apertura: la promesa del título en la primera frase, sin saludo ni contexto previo.', hook)
-            elif k30 < 0.7:
-                flag(f, 'media', 'gancho', f'En los primeros 30 s se va el {round((1 - k30) * 100)}% de quienes empiezan el video.',
-                     'Acortá la entrada y adelantá el resultado o el conflicto.', hook)
-            else:
-                flag(f, 'ok', 'gancho', f'Retiene el {round(k30 * 100)}% después de 30 s: la apertura funciona.', 'Mantené esa estructura.')
-        rel = [r['relative'] for r in m['retention'] if r.get('relative') is not None]
-        if rel:
-            m['relative_median'] = round(median(rel), 2)
-            if m['relative_median'] < 0.35:
-                flag(f, 'alta', 'contenido', f'Retención relativa {m["relative_median"]}: retiene peor que la mayoría de los videos '
-                     'de duración parecida en YouTube (0,5 = mediana).',
-                     'Revisá ritmo y estructura en las caídas marcadas; recortá tramos sin avance.')
-            elif m['relative_median'] > 0.65:
-                flag(f, 'ok', 'contenido', f'Retención relativa {m["relative_median"]}: mejor que la mayoría de videos de duración parecida.',
-                     'Mantené el formato.')
-        # caídas más fuertes (fuera del primer 3%, que casi siempre cae) con lo que se dice en ese momento
-        drops = []
-        pts = m['retention']
-        for a, b in zip(pts, pts[1:]):
-            if a['t'] >= dur * 0.03 and a['watch'] and b['t'] < dur * 0.95:
-                drop = (a['watch'] - b['watch']) / start
-                # la API devuelve 100 puntos parejos; si vienen desparejos, comparar por cada 1% del video
-                span = max(0.01, (b['t'] - a['t']) / dur)
-                drops.append({'from': a['t'], 'to': b['t'], 'drop': round(drop, 3), 'rate': drop * 0.01 / span})
-        drops = sorted([d for d in drops if d['rate'] > 0.015], key=lambda d: -d['rate'])[:4]
-        for d in drops:
-            d.pop('rate')
-        timed = [s for s in segs or [] if s.get('start') is not None]
-        for d in drops:
-            d['at'] = ytlib.hms(d['from'])
-            d['text'] = _text(_segments_in(timed, max(0, d['from'] - 5), d['to'] + 5))[:240] if timed else None
-        m['drops'] = sorted(drops, key=lambda d: d['from'])
-        if drops:
-            worst = drops[0]
-            flag(f, 'media', 'estructura', f'La caída más fuerte después del inicio es en {worst["at"]}: '
-                 f'se va otro {round(worst["drop"] * 100, 1)}% de la audiencia.',
-                 'Mirá ese tramo: suele ser una repetición, una pausa, un cambio de tema sin aviso o un «ya terminé» anticipado.',
-                 worst.get('text'))
-        # picos de re-visionado: algo que la gente vuelve a ver
-        bumps = [r for a, r in zip(pts, pts[1:]) if r['watch'] > a['watch'] * 1.03 and r['t'] > dur * 0.05]
-        m['rewatch'] = [ytlib.hms(r['t']) for r in bumps[:5]]
-    # ---- fuentes de tráfico
-    tr = owner.get('traffic') or []
-    total = sum(x.get('views') or 0 for x in tr)
-    if total:
-        m['traffic'] = [{'source': x['source'], 'label': TRAFFIC_LABEL.get(x['source'], x['source'].replace('_', ' ').lower()),
-                         'views': x['views'], 'share': round(x['views'] / total, 3),
-                         'minutes': x.get('minutes')} for x in sorted(tr, key=lambda x: -(x.get('views') or 0))]
-        share = {x['source']: x['share'] for x in m['traffic']}
-        search, sugg, browse = share.get('YT_SEARCH', 0), share.get('RELATED_VIDEO', 0), share.get('BROWSE', 0)
-        if search >= 0.4:
-            flag(f, 'info', 'seo', f'El {round(search * 100)}% de las vistas viene de la búsqueda de YouTube.',
-                 'Cuidá que título, descripción y capítulos digan lo que la gente busca (ver términos abajo).')
-        if sugg + browse >= 0.5:
-            flag(f, 'info', 'posicionamiento', f'El {round((sugg + browse) * 100)}% de las vistas viene de Inicio y sugeridos.',
-                 'Acá pesan más miniatura, curiosidad del título y retención que las palabras clave.')
-        if search < 0.05 and total > 500 and (owner.get('search_terms') or []):
-            flag(f, 'baja', 'seo', 'Casi no entra tráfico por búsqueda.',
-                 'Si el tema tiene demanda de búsqueda, incluí la frase exacta en el título y en la primera línea de la descripción.')
-    terms = owner.get('search_terms') or []
-    if terms:
-        m['search_terms'] = terms[:25]
-        title_n = tk.norm(v.get('title') or '')
-        missing = [t for t in terms[:10] if t.get('term') and not all(tk.stem(w) in {tk.stem(x) for x in tk.words(title_n)}
-                                                                         for w in tk.content_words(tk.norm(t['term'])))]
-        if missing:
-            flag(f, 'info', 'seo', 'Términos con los que ya te encuentran y que el título no menciona: '
-                 + ', '.join(f"«{t['term']}»" for t in missing[:5]) + '.',
-                 'Si describen el video, sumalos a la descripción, los capítulos o el título.')
-    if owner.get('suggested_from'):
-        m['suggested_from'] = owner['suggested_from'][:10]
-    return {'metrics': m, 'flags': f}
-
-
 def analyze_thumb(folder, comp):
     path = os.path.join(folder, 'thumbnail.jpg')
     if not os.path.exists(path):
@@ -746,7 +623,7 @@ def analyze_thumb(folder, comp):
                             'path': path}, 'flags': []}
     m = thumbs.metrics(path)
     m['previews'] = thumbs.previews(path, folder)
-    peers, files, labels, peer_map = [], [], ['ANALIZADO'], {}
+    peers, files, labels = [], [], ['ANALIZADO']
     if comp and comp.get('videos'):
         cdir = os.path.join(folder, 'competitor_thumbs')
         os.makedirs(cdir, exist_ok=True)
@@ -760,9 +637,7 @@ def analyze_thumb(folder, comp):
                 except ytlib.FetchError:
                     continue
             try:
-                pm = thumbs.metrics(p)
-                peers.append(pm)
-                peer_map[x['id']] = pm
+                peers.append(thumbs.metrics(p))
                 files.append(p)
                 labels.append(f"#{x.get('rank')} {x.get('views') or ''} vistas")
             except Exception:
@@ -772,7 +647,170 @@ def analyze_thumb(folder, comp):
             m['peer_medians'] = {k: median([p[k] for p in peers]) for k in
                                  ('brightness', 'contrast', 'saturation', 'colorfulness', 'edge_density')}
     fl = thumbs.flags(m, peers)
-    return {'metrics': m, 'flags': fl, 'peer_map': peer_map}
+    for x in fl:
+        x['rule'] = next((r for prefix, r in THUMB_RULES if x['msg'].startswith(prefix)), None)
+    return {'metrics': m, 'flags': fl}
+
+
+THUMB_RULES = [('Contraste bajo', 'thumb_contrast'), ('Imagen muy oscura', 'thumb_dark'),
+               ('Mucho detalle', 'thumb_clutter'), ('Hay información en la esquina', 'thumb_corner')]
+
+
+# ================================================================ prueba A/B/C
+
+def analyze_variants(folder, v, kw, comp):
+    """Compara las variantes de título y miniatura detectadas por ab_test.py."""
+    p = os.path.join(folder, 'variants.json')
+    if not os.path.exists(p):
+        return None
+    data = ytlib.load_json(p)
+    f = []
+    m = {k: data.get(k) for k in ('samples', 'found', 'test', 'test_kind', 'paired', 'fetched_at')}
+    if not data.get('found'):
+        m['note'] = 'El video no apareció en la búsqueda pública: no se pudo comprobar si hay una prueba activa.'
+        return {'metrics': m, 'flags': f}
+    titles = []
+    for t in data.get('titles', []):
+        a = analyze_title(dict(v, title=t['title']), kw, comp)
+        titles.append({'letter': t.get('letter'), 'title': t['title'], 'count': t['count'],
+                       'metrics': {k: a['metrics'].get(k) for k in ('chars', 'words', 'caps_ratio', 'has_number', 'question',
+                                                                    'first_person', 'second_person', 'keyword_in_title',
+                                                                    'keyword_char_pos', 'curiosity', 'emotion',
+                                                                    'visible_mobile_aprox', 'max_similarity_to_competitor')},
+                       'flags': [{'level': x['level'], 'msg': x['msg'], 'rule': x.get('rule')} for x in a['flags']
+                                 if x['area'] in ('título', 'seo')]})
+    thumbs_ = []
+    for t in data.get('thumbnails', []):
+        row = {'letter': t.get('letter'), 'key': t.get('key'), 'count': t.get('count'), 'file': t.get('file')}
+        path = os.path.join(folder, 'variants', t['file']) if t.get('file') else None
+        if path and os.path.exists(path) and thumbs.available():
+            try:
+                mt = thumbs.metrics(path)
+                row['metrics'] = {k: mt[k] for k in ('width', 'height', 'brightness', 'contrast_small', 'saturation',
+                                                     'colorfulness', 'edge_density', 'corner_busy')}
+                row['flags'] = [{'level': x['level'], 'msg': x['msg']} for x in thumbs.flags(mt)]
+            except Exception:
+                pass
+        thumbs_.append(row)
+    m.update(titles=titles, thumbnails=thumbs_, combos=data.get('combos', []))
+    if data.get('test'):
+        n = max(len(titles), len(thumbs_))
+        flag(f, 'info', 'título', f"Prueba A/B activa: {n} variantes de {data.get('test_kind')} detectadas en "
+             f"{data['found']} visitas anónimas.",
+             'YouTube elige la ganadora por proporción de tiempo de reproducción (no por clics) y solo el propietario ve '
+             'el resultado en Studio → Probar y comparar. Las apariciones en las muestras reflejan el reparto, no quién gana.')
+        # (las miniaturas de la búsqueda llegan a 720 px: no sirven para juzgar la resolución original)
+        # qué diferencia a las variantes entre sí (para leer la hipótesis de cada una)
+        diffs = []
+        for t in titles:
+            tm = t['metrics']
+            bits = [f"{tm['chars']} car.", f"{int(tm['caps_ratio'] * 100)}% mayúsculas"]
+            if tm['has_number']:
+                bits.append('número')
+            if tm['question']:
+                bits.append('pregunta')
+            if tm['first_person']:
+                bits.append('1.ª persona')
+            if tm.get('keyword_in_title'):
+                bits.append('palabra clave')
+            diffs.append(f"{t['letter']}: {', '.join(bits)}")
+        m['title_differences'] = diffs
+    else:
+        m['note'] = (f"En {data['found']} visitas anónimas siempre apareció el mismo título y la misma miniatura: "
+                     'no se detecta una prueba activa (o terminó).')
+    return {'metrics': m, 'flags': f}
+
+
+# ================================================================ datos del propietario (sesión de Google)
+
+TRAFFIC_LABEL = {'YT_SEARCH': 'Búsqueda de YouTube', 'RELATED_VIDEO': 'Videos sugeridos', 'SUBSCRIBER': 'Feed de suscripciones',
+                 'BROWSE': 'Inicio y exploración', 'EXT_URL': 'Externas', 'NO_LINK_OTHER': 'Directo o desconocido',
+                 'PLAYLIST': 'Playlists', 'YT_CHANNEL': 'Páginas del canal', 'NOTIFICATION': 'Notificaciones',
+                 'SHORTS': 'Feed de Shorts', 'END_SCREEN': 'Pantallas finales', 'ANNOTATION': 'Tarjetas',
+                 'YT_OTHER_PAGE': 'Otras páginas de YouTube', 'HASHTAGS': 'Hashtags', 'ADVERTISING': 'Publicidad',
+                 'LIVE_REDIRECT': 'Redirección de directos', 'PRODUCT_PAGE': 'Páginas de producto',
+                 'VIDEO_REMIXES': 'Remixes', 'SOUND_PAGE': 'Páginas de sonido', 'CAMPAIGN_CARD': 'Tarjetas de campaña'}
+
+
+def analyze_owner(folder, v, segs):
+    """Lee owner.json (Analytics del propietario) y cruza la curva de retención con la transcripción."""
+    p = os.path.join(folder, 'owner.json')
+    if not os.path.exists(p):
+        return None
+    o = ytlib.load_json(p)
+    f, m = [], {k: o.get(k) for k in ('channel_title', 'period', 'totals', 'baseline', 'traffic', 'errors', 'impressions')}
+    tot, base = o.get('totals') or {}, o.get('baseline') or {}
+    avp, bavp = tot.get('averageViewPercentage'), base.get('averageViewPercentage')
+    if avp is not None and bavp:
+        r = avp / bavp
+        m['avp_vs_channel'] = round(r, 2)
+        if r < 0.8:
+            flag(f, 'alta', 'gancho', f'Porcentaje medio visto {avp:.1f}% vs {bavp:.1f}% de mediana en tus videos recientes.',
+                 'Mirá en la curva de abajo dónde se va la gente y qué se dice en ese momento.')
+        elif r > 1.2:
+            flag(f, 'ok', 'gancho', f'Porcentaje medio visto {avp:.1f}%, {r:.1f}× la mediana de tus videos recientes.',
+                 'Usá su apertura y ritmo como plantilla.')
+    ctr, bctr = (o.get('impressions') or {}).get('ctr'), (o.get('impressions') or {}).get('baseline_ctr')
+    if ctr is not None and bctr:
+        if ctr < 0.8 * bctr:
+            flag(f, 'alta', 'miniatura', f'CTR de impresiones {ctr:.1f}% vs {bctr:.1f}% de mediana del canal.',
+                 'El empaquetado (título + miniatura) atrae menos clics que lo habitual: probá variantes con Probar y comparar.')
+        elif ctr > 1.2 * bctr:
+            flag(f, 'ok', 'miniatura', f'CTR de impresiones {ctr:.1f}%, por encima de la mediana del canal ({bctr:.1f}%).',
+                 'El empaquetado funciona: si las vistas no acompañan, el límite está en la retención o el tema.')
+    tr = o.get('traffic') or []
+    total = sum(x.get('views') or 0 for x in tr)
+    if total:
+        m['traffic'] = [dict(x, label=TRAFFIC_LABEL.get(x.get('insightTrafficSourceType'),
+                                                       str(x.get('insightTrafficSourceType', '')).replace('_', ' ').lower()),
+                             share=round((x.get('views') or 0) / total, 3)) for x in tr]
+        share = {x.get('insightTrafficSourceType'): x['share'] for x in m['traffic']}
+        if share.get('YT_SEARCH', 0) >= 0.4:
+            flag(f, 'info', 'seo', f"El {round(share['YT_SEARCH'] * 100)}% de las vistas viene de la búsqueda de YouTube.",
+                 'Cuidá que título, descripción y capítulos digan lo que la gente busca (ver términos).')
+        if share.get('RELATED_VIDEO', 0) + share.get('BROWSE', 0) >= 0.5:
+            flag(f, 'info', 'posicionamiento', f"El {round((share.get('RELATED_VIDEO', 0) + share.get('BROWSE', 0)) * 100)}% "
+                 'de las vistas viene de Inicio y sugeridos.',
+                 'Ahí pesan más la miniatura, la curiosidad del título y la retención que las palabras clave.')
+    terms = [t for t in o.get('search_terms') or [] if t.get('term')]
+    if terms:
+        m['search_terms'] = terms[:25]
+        title_stems = {tk.stem(w) for w in tk.words(tk.norm(v.get('title') or ''))}
+        missing = [t for t in terms[:10] if not all(tk.stem(w) in title_stems for w in tk.content_words(tk.norm(t['term'])))]
+        if missing:
+            flag(f, 'info', 'seo', 'Búsquedas con las que ya te encuentran y que el título no menciona: '
+                 + ', '.join(f"«{t['term']}»" for t in missing[:5]) + '.',
+                 'Si describen el video, sumalas a la descripción, los capítulos o el título.')
+    if o.get('suggested_from'):
+        m['suggested_from'] = [dict(x, url=f"https://www.youtube.com/watch?v={x['id']}") for x in o['suggested_from'][:10]]
+    curve = o.get('retention') or []
+    dur = v.get('duration_s')
+    if curve and dur:
+        pts = [(float(r['elapsedVideoTimeRatio']) * dur, float(r['audienceWatchRatio']) * 100,
+                r.get('relativeRetentionPerformance')) for r in curve]
+        m['retention'] = [{'t': round(t, 1), 'pct': round(p, 1), 'rel': rel} for t, p, rel in pts]
+        at30 = min(pts, key=lambda x: abs(x[0] - 30))
+        m['retention_30s'] = round(at30[1], 1)
+        if at30[1] < 60:
+            flag(f, 'alta', 'gancho', f'A los 30 s queda el {at30[1]:.0f}% de la audiencia.',
+                 'La apertura no confirma la promesa: mostrá el resultado o el conflicto en los primeros 5-15 s.')
+        drops = []
+        for a, b in zip(pts, pts[1:]):
+            if a[0] > 20 and a[1] - b[1] > 0:
+                drops.append((a[1] - b[1], a[0], b[0]))
+        drops.sort(reverse=True)
+        timed = [s for s in (segs or []) if s.get('start') is not None]
+        rows = []
+        for d, t0, t1 in drops[:5]:
+            said = ' '.join(s['text'] for s in timed if t0 - 5 <= s['start'] <= t1 + 2)[:240]
+            rows.append({'from': ytlib.hms(t0), 'to': ytlib.hms(t1), 'drop_pts': round(d, 1), 'said': said})
+        m['biggest_drops'] = sorted(rows, key=lambda r: ytlib.parse_ts(r['from']))
+        if rows:
+            worst = max(rows, key=lambda r: r['drop_pts'])
+            flag(f, 'media', 'estructura', f"La mayor caída de audiencia (después del inicio) es en {worst['from']}–{worst['to']} "
+                 f"(−{worst['drop_pts']} puntos).", 'Revisá ese tramo: si es relleno o repetición, recortalo; si es '
+                 'una transición, anticipá lo que viene antes de llegar ahí.', worst['said'] or None)
+    return {'metrics': m, 'flags': f}
 
 
 # ================================================================ resultado
@@ -789,8 +827,6 @@ def build(folder, keyword=None, goal='ambos'):
     segs = tr['segments'] if tr else None
     channel = ytlib.load_json(cpath) if os.path.exists(cpath) else None
     comp = ytlib.load_json(kpath) if os.path.exists(kpath) else None
-    opath = os.path.join(folder, 'owner_analytics.json')
-    owner = ytlib.load_json(opath) if os.path.exists(opath) else None
     kw, kw_cands = (keyword, []) if keyword else infer_keyword(v, segs, comp)
     res = {'video': {k: v.get(k) for k in ('id', 'url', 'title', 'channel_title', 'channel_subscribers', 'published_at',
                                               'duration_s', 'views', 'likes', 'comments', 'category', 'language', 'topics')},
@@ -798,9 +834,6 @@ def build(folder, keyword=None, goal='ambos'):
            'keyword_candidates': kw_cands, 'goal': goal,
            'generated_at': ytlib.now_utc().isoformat(timespec='seconds'), 'sections': {}}
     res['video']['duration'] = ytlib.hms(v.get('duration_s'))
-    if owner:
-        res['access'] = dict(res['access'], analytics=f"del propietario ({(owner.get('period') or {}).get('start')} a "
-                                                      f"{(owner.get('period') or {}).get('end')})")
     res['video']['format'] = ('Short probable' if (v.get('duration_s') or 999) <= 180 else
                               'video largo' if (v.get('duration_s') or 0) >= 480 else 'video medio')
     S = res['sections']
@@ -815,27 +848,20 @@ def build(folder, keyword=None, goal='ambos'):
         S['competencia'] = analyze_competition(v, comp, kw)
     if segs:
         S['transcripcion'] = analyze_transcript(v, segs, kw)
+    variants = analyze_variants(folder, v, kw, comp)
+    if variants:
+        S['variantes'] = variants
+    owner = analyze_owner(folder, v, segs)
     if owner:
-        S['privado'] = analyze_owner(v, owner, segs)
-        known = {x['id']: x.get('title') for data in (comp, channel) for x in (data or {}).get('videos', []) if x.get('id')}
-        for x in S['privado']['metrics'].get('suggested_from') or []:
-            x['title'] = known.get(x['id'])
+        S['privado'] = owner
     all_flags = [fl for sec in S.values() for fl in sec['flags']]
-    # evidencia: cómo rinden los videos comparables que hacen lo que se recomienda
-    peer_map = S['miniatura'].pop('peer_map', {})
-    peers, metric = evidence.prepare(v, channel, comp, peer_map)
-    if peers:
-        evidence.attach(all_flags, peers, metric, kw)
-        res['evidence'] = {'metric': evidence.METRIC_LABEL[metric], 'n': len(peers),
-                           'patterns': evidence.patterns(peers, metric, kw, v),
-                           'winners': evidence.winners(peers, metric)}
     by_area = {}
     for fl in all_flags:
         by_area.setdefault(fl['area'], []).append(fl)
     areas = ['título', 'miniatura', 'gancho', 'estructura', 'contenido', 'seo', 'descripción', 'etiquetas',
              'engagement', 'posicionamiento', 'canal']
     covered = {'título': True, 'miniatura': S['miniatura']['metrics'].get('available', True) is not False,
-               'gancho': bool(segs or owner), 'estructura': True, 'contenido': bool(segs), 'seo': True, 'descripción': True,
+               'gancho': bool(segs), 'estructura': True, 'contenido': bool(segs), 'seo': True, 'descripción': True,
                'etiquetas': True, 'engagement': v.get('views') is not None, 'posicionamiento': bool(comp), 'canal': bool(channel)}
     res['scorecard'] = {a: (score(by_area.get(a, [])) if covered[a] else None) for a in areas}
     goal_w = dict(AREA_IMPACT)
@@ -849,6 +875,12 @@ def build(folder, keyword=None, goal='ambos'):
     res['recommendations'] = recs
     res['strengths'] = [fl for fl in all_flags if fl['level'] == 'ok']
     res['observations'] = [fl for fl in all_flags if fl['level'] == 'info']
+    # ejemplos reales del mismo tema que respaldan (o no) cada recomendación
+    try:
+        res['example_ids'] = sorted(evidence.attach(res, folder))
+        recs.sort(key=lambda r: (-LEVEL_W[r['level']] * r['impact'], r['area']))
+    except Exception as exc:  # los ejemplos suman, nunca deben romper el informe
+        res['references'] = {'error': f'{type(exc).__name__}: {exc}'}
     return res
 
 
@@ -893,16 +925,59 @@ def render(res):
         add(f"{i}. **[{r['level'].upper()} · {r['area']} · esfuerzo {r['effort']}]** {r['msg']}  \n   → {r['action']}")
         if r.get('evidence'):
             add(f"   \n   _Evidencia:_ «{str(r['evidence'])[:220]}»")
-        ev = r.get('evidence_data')
-        if ev:
-            line = (f"   \n   _En {ev['n_follow'] + ev['n_other']} videos comparables, los que {ev['label']}: mediana "
-                    f"{fmt(ev['median_follow'])} {ev['metric']} (n={ev['n_follow']})")
-            if ev.get('median_other') is not None:
-                line += f" vs {fmt(ev['median_other'])} los demás (n={ev['n_other']})"
-            add(line + '._')
-            for e in ev['examples']:
-                add(f"   - [{e['title']}]({e['url']}) · {e.get('channel') or ''} · {fmt(e['views'])} vistas")
+        pr = r.get('proof')
+        if pr:
+            add(f"   \n   _Ejemplos del tema ({pr['verdict']}):_ {pr['summary']}")
+            for x in pr['examples'][:3]:
+                add(f"   - {x['title']} — {x.get('channel') or ''} · {fmt(x.get('views'))} vistas · {x['perf']}× ({x['source']}) · {x['url']}")
+            if pr['verdict'] == 'contradice':
+                for x in pr['counter'][:2]:
+                    add(f"   - (no sigue la regla) {x['title']} — {fmt(x.get('views'))} vistas · {x['perf']}× · {x['url']}")
     add('')
+    va = S.get('variantes')
+    if va:
+        vm = va['metrics']
+        add('## Prueba A/B/C de título y miniatura\n')
+        if vm.get('note'):
+            add(vm['note'] + '\n')
+        if vm.get('test'):
+            add(f"Detectada en {vm['found']} de {vm['samples']} visitas anónimas a la búsqueda pública. "
+                'La ganadora la decide YouTube por tiempo de reproducción y solo se ve en Studio.\n')
+            add('| Variante | Título | Car. | Mayúsculas | Veces vista |')
+            add('|---|---|---|---|---|')
+            for t in vm.get('titles', []):
+                add(f"| {t['letter']} | {t['title']} | {t['metrics']['chars']} | {int(t['metrics']['caps_ratio'] * 100)}% | {t['count']} |")
+            add('')
+            for t in vm.get('titles', []):
+                sim = t.get('similar') or {}
+                if sim.get('items'):
+                    add(f"- Variante {t['letter']}: los {sim['n']} videos del tema con títulos más parecidos rinden "
+                        f"{sim['median_perf']}× la mediana. Ej.: " + ' | '.join(
+                            f"{x['title']} ({fmt(x.get('views'))} vistas, {x['perf']}×)" for x in sim['items']))
+            add('')
+            for t in vm.get('thumbnails', []):
+                mt = t.get('metrics') or {}
+                add(f"- Miniatura {t['letter']} ({t['key']}): brillo {mt.get('brightness', 'n/d')} · contraste chico "
+                    f"{mt.get('contrast_small', 'n/d')} · colorido {mt.get('colorfulness', 'n/d')} · detalle {mt.get('edge_density', 'n/d')}")
+            add('')
+    ref = res.get('references') or {}
+    if ref.get('top_topic'):
+        add('## Videos del mismo tema que funcionan\n')
+        for x in ref['top_topic']:
+            add(f"- {x['title']} — {x.get('channel') or ''} · {fmt(x.get('views'))} vistas · {x['perf']}× la mediana del tema · {x['url']}")
+        add('')
+    po = S.get('privado')
+    if po:
+        pm = po['metrics']
+        add('## Datos privados del canal (YouTube Analytics)\n')
+        tot = pm.get('totals') or {}
+        add(f"- Período: {(pm.get('period') or {}).get('start')} a {(pm.get('period') or {}).get('end')} · vistas {fmt(tot.get('views'))} · "
+            f"% medio visto {fmt(tot.get('averageViewPercentage'))} (mediana del canal {fmt((pm.get('baseline') or {}).get('averageViewPercentage'))})")
+        if pm.get('retention_30s') is not None:
+            add(f"- Audiencia a los 30 s: {pm['retention_30s']}%")
+        for d in pm.get('biggest_drops') or []:
+            add(f"- Caída {d['from']}–{d['to']} (−{d['drop_pts']} pts): «{d['said']}»")
+        add('')
     if res['strengths']:
         add('## Fortalezas detectadas\n')
         for r in res['strengths']:
@@ -912,21 +987,6 @@ def render(res):
         add('## Observaciones para verificar\n')
         for r in res['observations']:
             add(f"- **{r['area']}**: {r['msg']} {r.get('action') or ''}")
-        add('')
-    E = res.get('evidence')
-    if E:
-        add(f"## Qué funciona en esta muestra ({E['n']} videos comparables, por {E['metric']})\n")
-        for p in E['patterns']:
-            mark = '' if p.get('target_follows') is None else (' ✓ tu video lo hace' if p['target_follows'] else ' ✗ tu video no lo hace')
-            add(f"- Los que {p['label']}: mediana {fmt(p['median_follow'])} vs {fmt(p['median_other'])} "
-                f"({p['lift']}×, n={p['n_follow']}/{p['n_other']}){mark}")
-        add('\n_Correlación en una muestra chica: ilustra, no demuestra causa._\n')
-        W = E['winners']
-        add(f"## Videos similares que funcionaron (por {W['basis']})\n")
-        for w in W['items']:
-            add(f"- [{w['title']}]({w['url']}) · {w.get('channel') or ''} · {fmt(w['views'])} vistas"
-                + (f" · {w['age_days']} días" if w.get('age_days') is not None else '')
-                + (f" · {w['vps']} vistas/sub" if w.get('vps') else '') + (f" · {w['x_median']}× la mediana" if w.get('x_median') else ''))
         add('')
     e = S['engagement']['metrics']
     add('## Métricas públicas\n')
@@ -1036,25 +1096,6 @@ def render(res):
                 f"{fmt(oa['median'].get('averageViewPercentage'))}, duración media vista {fmt(oa['median'].get('averageViewDuration'))} s"
                 + (f"; este video: {fmt(oa['target'].get('averageViewPercentage'))}% visto" if oa.get('target') else ''))
         add('\n_Sesgo: vistas acumuladas favorecen videos antiguos; la muestra es la lista reciente accesible._\n')
-    if 'privado' in S:
-        o = S['privado']['metrics']
-        add(f"## Datos del propietario (YouTube Analytics, {(o.get('period') or {}).get('start')} a {(o.get('period') or {}).get('end')})\n")
-        t = o.get('totals') or {}
-        add(f"- Vistas {fmt(t.get('views'))} · minutos vistos {fmt(t.get('estimatedMinutesWatched'))} · duración media vista "
-            f"{ytlib.hms(t.get('averageViewDuration'))} · % medio visto {fmt(t.get('averageViewPercentage'))}% · "
-            f"suscriptores ganados {fmt(t.get('subscribersGained'))}")
-        if o.get('avp_vs_channel'):
-            add(f"- % visto frente a la mediana del canal: {o['avp_vs_channel']}×")
-        if o.get('kept_30s') is not None:
-            add(f"- Retiene {round(o['kept_30s'] * 100)}% a los 30 s" + (f" y {round(o['kept_60s'] * 100)}% al minuto" if o.get('kept_60s') is not None else '')
-                + (f"; retención relativa {o['relative_median']} (0,5 = mediana de YouTube)" if o.get('relative_median') is not None else ''))
-        for d in o.get('drops') or []:
-            add(f"- Caída en {d['at']}: −{round(d['drop'] * 100, 1)}%" + (f" — «{d['text']}»" if d.get('text') else ''))
-        if o.get('traffic'):
-            add('- Fuentes: ' + ', '.join(f"{x['label']} {round(x['share'] * 100)}%" for x in o['traffic'][:6]))
-        if o.get('search_terms'):
-            add('- Búsquedas que traen vistas: ' + ', '.join(f"{x['term']} ({fmt(x['views'])})" for x in o['search_terms'][:10]))
-        add('')
     if 'competencia' in S:
         c = S['competencia']['metrics']
         add(f"## Competencia: «{c['query']}»\n")

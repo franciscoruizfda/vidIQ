@@ -68,7 +68,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.req(f'/api/reports/{rid}/delete', {})[0], 200)
         self.assertEqual(self.req('/api/reports/' + rid)[0], 400)
 
-    def test_variants(self):
+    def test_compare_variants(self):
         import base64
         import io
         from PIL import Image
@@ -80,11 +80,11 @@ class ServerTest(unittest.TestCase):
                                               'competitors': 'Pan casero fácil en 5 minutos | Canal | 1,2 M | 8:00 | hace 3 años\n'
                                                              'PAN CASERO SIN AMASAR | Otro | 3 mil | 8:00 | hace 3 años'})
         rid = json.loads(body)['report']
-        self.assertEqual(self.req(f'/api/reports/{rid}/variants', {'variants': [{'title': 'x'}]})[0], 400)
-        self.assertEqual(self.req(f'/api/reports/{rid}/variants', {'variants': [{}, {}]})[0], 400)
-        self.assertEqual(self.req(f'/api/reports/{rid}/variants',
+        self.assertEqual(self.req(f'/api/reports/{rid}/compare', {'variants': [{'title': 'x'}]})[0], 400)
+        self.assertEqual(self.req(f'/api/reports/{rid}/compare', {'variants': [{}, {}]})[0], 400)
+        self.assertEqual(self.req(f'/api/reports/{rid}/compare',
                                   {'variants': [{}, {'thumbnail': 'data:image/png;base64,bm9pbWFnZW4='}]})[0], 400)
-        code, body = self.req(f'/api/reports/{rid}/variants', {'variants': [
+        code, body = self.req(f'/api/reports/{rid}/compare', {'variants': [
             {'title': ''}, {'title': 'Pan casero en 5 minutos (sin amasar)', 'thumbnail': png},
             {'title': 'ESTE PAN ES INCREÍBLE NO VAS A CREER 😱😱😱'}]})
         self.assertEqual(code, 200, body)
@@ -94,127 +94,19 @@ class ServerTest(unittest.TestCase):
         self.assertNotEqual(res['best'], 'C')
         self.assertTrue(res['verdict'])
         rep = json.loads(self.req('/api/reports/' + rid)[1])
-        self.assertEqual(rep['variants']['best'], res['best'])
-        code, img = self.req(f'/files/{rid}/variantes/B.jpg')
+        self.assertEqual(rep['comparador']['best'], res['best'])
+        code, img = self.req(f'/files/{rid}/comparador/B.jpg')
         self.assertEqual((code, img[:3]), (200, b'\xff\xd8\xff'))
-        self.assertEqual(self.req(f'/files/{rid}/variantes/variants.json')[0], 400)
-        self.assertFalse(os.path.exists(os.path.join(self.dir, 'analisis', rid, 'variantes', 'subidas')))
+        self.assertEqual(self.req(f'/files/{rid}/comparador/comparador.json')[0], 400)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'analisis', rid, 'comparador', 'subidas')))
 
-    def test_google_sign_in(self):
-        import urllib.parse as up
-        import google_auth
-        g = self.app.google
-        self.assertEqual(json.loads(self.req('/api/google')[1]), {'configured': False, 'channels': [], 'message': None})
-        self.assertEqual(self.req('/api/google/login', {})[0], 400)  # sin cliente importado
-        self.assertEqual(self.req('/api/google/config', {'client': '{"web": {}}'})[0], 400)
-        client = {'installed': {'client_id': '123-abc.apps.googleusercontent.com', 'client_secret': 'GOCSPX-test'}}
-        self.assertEqual(self.req('/api/google/config', {'client': json.dumps(client)})[0], 200)
-        if os.name != 'nt':
-            self.assertEqual(os.stat(g.vault.path).st_mode & 0o777, 0o600)
-        url = json.loads(self.req('/api/google/login', {})[1])['url']
-        q = up.parse_qs(up.urlsplit(url).query)
-        self.assertEqual(q['redirect_uri'][0], self.base + '/oauth/callback')
-        self.assertEqual(q['code_challenge_method'][0], 'S256')
-        self.assertIn('yt-analytics.readonly', q['scope'][0])
-        calls = []
-
-        def fake(url, payload=None, headers=None, timeout=60):
-            calls.append((url, payload))
-            if url.endswith('/token'):
-                if payload['grant_type'] == 'refresh_token':
-                    return {'access_token': 'nuevo', 'expires_in': 3600}
-                return {'access_token': 'acc', 'refresh_token': 'ref', 'expires_in': 3600, 'scope': ' '.join(google_auth.SCOPES)}
-            if 'channels?' in url:
-                return {'items': [{'id': 'UC' + 'a' * 22, 'snippet': {'title': 'Mi canal', 'customUrl': '@mi'},
-                                   'statistics': {'subscriberCount': '1500', 'videoCount': '40'},
-                                   'contentDetails': {'relatedPlaylists': {'uploads': 'UU' + 'a' * 22}}}]}
-            if 'playlistItems?' in url:
-                return {'items': [{'contentDetails': {'videoId': 'dQw4w9WgXcQ'}}]}
-            if 'videos?' in url:
-                return {'items': [{'id': 'dQw4w9WgXcQ', 'snippet': {'title': 'Oculto', 'publishedAt': '2026-11-01T00:00:00Z'},
-                                   'status': {'privacyStatus': 'unlisted'}, 'statistics': {'viewCount': '10'}}]}
-            if 'youtubeanalytics' in url:
-                return {'columnHeaders': [{'name': 'views'}, {'name': 'averageViewPercentage'}], 'rows': [[100, 40.0]]}
-            return {}
-        orig = google_auth.request
-        google_auth.request = fake
-        try:
-            code, _ = self.req('/oauth/callback?state=otro&code=x')
-            st = json.loads(self.req('/api/google')[1])
-            self.assertFalse(st['message']['ok'])  # state desconocido
-            self.assertEqual(self.req('/oauth/callback?' + up.urlencode({'state': q['state'][0], 'code': 'x'}))[0], 200)
-            st = json.loads(self.req('/api/google')[1])
-            self.assertTrue(st['message']['ok'])
-            self.assertEqual(st['channels'][0]['title'], 'Mi canal')
-            self.assertNotIn('token', st['channels'][0])
-            cid = st['channels'][0]['id']
-            with open(g.vault.path, 'rb') as fh:
-                self.assertNotIn(b'"title"', fh.read()) if os.name == 'nt' else None
-            vids = json.loads(self.req('/api/google/videos?channel=' + cid)[1])
-            self.assertEqual(vids['items'][0]['privacy'], 'unlisted')
-            # vencida: se renueva con el refresh token y la Data API pública usa la sesión
-            data = g.vault.load()
-            data['channels'][cid]['token']['expires_at'] = 0
-            g.vault.save(data)
-            self.assertEqual(g.any_token(), 'nuevo')
-            self.assertTrue(server.ytlib.api_available())
-            rep = g.owner_report(cid, 'dQw4w9WgXcQ', '2026-11-01T00:00:00Z')
-            self.assertEqual(rep['video']['averageViewPercentage'], 40.0)
-            self.assertEqual(rep['period']['start'], '2026-11-01')
-            self.assertEqual(json.loads(self.req('/api/google/disconnect', {'channel': cid})[1])['channels'], [])
-            self.assertTrue(any('revoke' in u for u, _ in calls))
-        finally:
-            google_auth.request = orig
-        self.assertIsNone(g.any_token())
-
-    def test_job_adds_owner_data(self):
-        import time as _t
-        import google_auth
-        cid = 'UC' + 'b' * 22
-        analyze_video, ytlib = server.analyze_video, server.ytlib
-
-        def fake_run(url, out, **kw):
-            ytlib.save_json(os.path.join(out, 'video.json'), dict(ytlib.blank('dQw4w9WgXcQ'), title='Mi video', views=100,
-                                                                  channel_id=cid, duration_s=300, published_at='2026-11-01'))
-            kw['progress']('video', 'ok', 'listo')
-            res = analyze_video.build(out)
-            ytlib.save_json(os.path.join(out, 'analysis.json'), res)
-            return res, []
-        owner = {'channel_id': cid, 'period': {'start': '2026-11-01', 'end': '2026-12-01'}, 'errors': [],
-                 'video': {'views': 100, 'averageViewPercentage': 50.0},
-                 'retention': [{'ratio': r / 10, 'watch': 1 - r / 20, 'relative': 0.5} for r in range(11)],
-                 'traffic': [{'source': 'YT_SEARCH', 'views': 80}, {'source': 'BROWSE', 'views': 20}]}
-        g = self.app.google
-        orig = (server.run_all.run, g.channel_ids, g.owner_report)
-        server.run_all.run, g.channel_ids, g.owner_report = fake_run, (lambda: {cid}), (lambda *a: dict(owner))
-        try:
-            job = json.loads(self.req('/api/analyze', {'url': 'https://youtu.be/dQw4w9WgXcQ', 'owner_channel': cid})[1])
-            for _ in range(50):
-                j = json.loads(self.req('/api/jobs/' + job['id'])[1])
-                if j['status'] in ('done', 'error'):
-                    break
-                _t.sleep(0.1)
-            self.assertEqual(j['status'], 'done', j)
-            self.assertEqual(j['steps'][-1]['step'], 'privado')
-            rep = json.loads(self.req('/api/reports/' + j['report'])[1])
-            self.assertTrue(rep['owner_connected'])
-            self.assertEqual(rep['sections']['privado']['metrics']['traffic'][0]['source'], 'YT_SEARCH')
-            self.assertIsNone(g.prefer)
-            # un error de Google no borra el análisis público
-            def boom(*a):
-                raise google_auth.GoogleError('cuota agotada')
-            g.owner_report = boom
-            job = json.loads(self.req('/api/analyze', {'url': 'https://youtu.be/dQw4w9WgXcQ'})[1])
-            for _ in range(50):
-                j = json.loads(self.req('/api/jobs/' + job['id'])[1])
-                if j['status'] in ('done', 'error'):
-                    break
-                _t.sleep(0.1)
-            self.assertEqual(j['status'], 'done')
-            self.assertEqual(j['steps'][-1]['status'], 'error')
-            self.assertEqual(self.req(f"/api/reports/{j['report']}/owner", {})[0], 400)
-        finally:
-            server.run_all.run, g.channel_ids, g.owner_report = orig
+    def test_same_second_jobs(self):
+        rid1, p1 = self.app.new_folder('dQw4w9WgXcQ')
+        rid2, p2 = self.app.new_folder('dQw4w9WgXcQ')
+        self.assertNotEqual(rid1, rid2)
+        self.assertTrue(server.RID.match(rid2))
+        shutil.rmtree(p1)
+        shutil.rmtree(p2)
 
     def test_protections(self):
         self.assertEqual(self.req('/api/manual', {'title': 'x'}, token='mal')[0], 403)
@@ -225,6 +117,66 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.req('/api/analyze', {'url': 'no es un enlace'})[0], 400)
         self.assertEqual(self.req('/api/manual', {'title': ''})[0], 400)
         self.assertEqual(self.req('/api/settings', {'youtube_api_key': 'corta'})[0], 400)
+
+
+    def test_google_client_and_connect(self):
+        st = json.loads(self.req('/api/status')[1])
+        self.assertEqual(st['google'], {'client': False, 'active': None, 'channels': []})
+        self.assertEqual(self.req('/api/google/connect', {})[0], 400)  # sin cliente todavía
+        self.assertEqual(self.req('/api/google/client', {'document': '{"web": {"client_id": "x"}}'})[0], 400)
+        doc = {'installed': {'client_id': '123-abc.apps.googleusercontent.com', 'client_secret': 'GOCSPX-test'}}
+        code, body = self.req('/api/google/client', {'document': json.dumps(doc)})
+        self.assertEqual(code, 200, body)
+        self.assertTrue(json.loads(body)['client'])
+        # el secreto no queda en texto plano ni se devuelve al navegador
+        with open(os.path.join(self.dir, 'secure.json'), encoding='utf-8') as fh:
+            raw = fh.read()
+        self.assertNotIn('GOCSPX-test', raw)
+        self.assertNotIn('GOCSPX-test', self.req('/api/status')[1].decode())
+        url = json.loads(self.req('/api/google/connect', {})[1])['url']
+        self.assertTrue(url.startswith('https://accounts.google.com/o/oauth2/v2/auth?'))
+        self.assertIn('code_challenge_method=S256', url)
+        self.assertIn('redirect_uri=http%3A%2F%2F127.0.0.1%3A', url)
+        # un callback con un state desconocido no conecta nada
+        r = urllib.request.Request(self.base + '/oauth/callback?state=falso&code=x')
+        opener = urllib.request.build_opener(NoRedirect)
+        try:
+            opener.open(r)
+        except urllib.error.HTTPError as exc:
+            self.assertEqual(exc.code, 302)
+            self.assertIn('/#/canales/error/', exc.headers['Location'])
+        self.assertEqual(self.req('/files/dQw4w9WgXcQ-20260101-000000/variants/../x.jpg')[0], 404)
+
+    def test_owner_data_mapping(self):
+        from google_account import Google
+        cfg = {'google_channels': [{'id': 'UC' + 'a' * 22, 'title': 'Mi canal', 'uploads': 'UU'}]}
+        g = Google(self.dir, lambda: cfg, lambda c: None)
+        calls = []
+
+        def fake(cid, start, end, metrics, dimensions=None, video=None, **extra):
+            calls.append(metrics)
+            if metrics.startswith('views,estimated') and not dimensions:
+                return {'columnHeaders': [{'name': 'views'}, {'name': 'averageViewPercentage'}], 'rows': [[100, 41.5]]}
+            if dimensions == 'elapsedVideoTimeRatio':
+                return {'columnHeaders': [{'name': 'elapsedVideoTimeRatio'}, {'name': 'audienceWatchRatio'},
+                                          {'name': 'relativeRetentionPerformance'}],
+                        'rows': [[i / 10, 1 - i / 15, 0.5] for i in range(1, 11)]}
+            if dimensions == 'video':
+                return {'columnHeaders': [{'name': 'video'}, {'name': 'views'}, {'name': 'averageViewPercentage'},
+                                          {'name': 'averageViewDuration'}], 'rows': [['other1', 50, 30.0, 100], ['other2', 40, 50.0, 120]]}
+            raise server.GoogleError('Google respondió 400 (consulta no admitida)')
+        g.analytics = fake
+        out = g.owner_data({'id': 'dQw4w9WgXcQ', 'channel_id': 'UC' + 'a' * 22, 'published_at': '2026-11-01T00:00:00Z'})
+        self.assertEqual(out['totals']['averageViewPercentage'], 41.5)
+        self.assertEqual(out['baseline']['averageViewPercentage'], 40.0)
+        self.assertEqual(len(out['retention']), 10)
+        self.assertTrue(out['errors'])  # impresiones no disponibles: se anota y sigue
+        self.assertIsNone(g.owner_data({'id': 'x', 'channel_id': 'UCotro'}))
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
 
 
 if __name__ == '__main__':

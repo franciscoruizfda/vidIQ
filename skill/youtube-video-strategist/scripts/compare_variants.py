@@ -9,16 +9,18 @@ Cada --title/--thumb se empareja por orden (A, B, C). Un título vacío ("") o u
 que falta usan los del video analizado. Necesita la carpeta de un análisis previo (video.json
 y, para comparar en contexto, competitors.json y competitor_thumbs/).
 
-Guarda variantes/variants.json y una copia de cada miniatura en variantes/A.jpg, B.jpg…
+Guarda comparador/comparador.json y una copia de cada miniatura en comparador/A.jpg, B.jpg…
 
-Las variantes de una prueba A/B de YouTube no son públicas: cada espectador ve una sola y
-la API no las expone. Por eso se cargan a mano. El resultado es una rúbrica y un contraste con
-lo que funciona en la muestra, no una predicción: el veredicto real lo da la prueba (YouTube
-elige por proporción de tiempo de reproducción).
+Sirve para decidir qué probar antes de subir el video o de armar una prueba, y para comparar
+las variantes que detectó ab_test.py. El resultado es una rúbrica y un contraste con lo que
+funciona en los videos del mismo tema (niche.json, competitors.json, channel.json), no una
+predicción: el veredicto real lo da la prueba (YouTube elige por proporción de tiempo de
+reproducción y solo el propietario lo ve en Studio).
 """
 import argparse
 import io
 import json
+import math
 import os
 import sys
 
@@ -55,25 +57,15 @@ def save_image(data, path):
     return False
 
 
-def _peer_thumbs(folder, comp):
-    """Métricas de las miniaturas competidoras ya descargadas: {id: métricas}."""
-    cdir = os.path.join(folder, 'competitor_thumbs')
-    out = {}
-    if not (thumbs.available() and os.path.isdir(cdir)):
-        return out
-    for name in sorted(os.listdir(cdir)):
-        if name.endswith('.jpg') and '_' in name:
-            try:
-                out[name[3:-4]] = thumbs.metrics(os.path.join(cdir, name))
-            except Exception:
-                pass
-    return out
-
-
 def _feed(folder, comp, n=11):
-    """Competidores para simular el feed: los que tienen miniatura descargada."""
-    cdir = os.path.join(folder, 'competitor_thumbs')
-    files = {f[3:-4]: f for f in os.listdir(cdir)} if os.path.isdir(cdir) else {}
+    """Competidores para simular el feed: los que tienen miniatura descargada (ruta relativa a la carpeta)."""
+    files = {}
+    for sub, pat in (('competitor_thumbs', lambda f: f[3:-4]), ('examples', lambda f: f[:-4])):
+        d = os.path.join(folder, sub)
+        if os.path.isdir(d):
+            for f in os.listdir(d):
+                if f.endswith('.jpg'):
+                    files.setdefault(pat(f), f'{sub}/{f}')
     out = []
     for v in (comp or {}).get('videos', []):
         if v.get('id') in files:
@@ -96,23 +88,26 @@ def compare(folder, variants, keyword=None):
     if not 2 <= len(variants) <= 3:
         raise ValueError('Se comparan 2 o 3 variantes.')
     v = ytlib.load_json(os.path.join(folder, 'video.json'))
-    comp, channel = _load(folder, 'competitors.json'), _load(folder, 'channel.json')
+    comp = _load(folder, 'competitors.json')
     prev = _load(folder, 'analysis.json') or {}
     kw = keyword or prev.get('keyword')
     if not kw:
         kw, _ = av.infer_keyword(v, None, comp)
-    out_dir = os.path.join(folder, 'variantes')
+    out_dir = os.path.join(folder, 'comparador')
     os.makedirs(out_dir, exist_ok=True)
-    peer_map = _peer_thumbs(folder, comp)
-    peer_list = list(peer_map.values())
-    peers, metric = evidence.prepare(v, channel, comp, peer_map)
-    pats = [p for p in (evidence.patterns(peers, metric, kw) if peers else []) if p['lift'] >= 1.2]
-    trait_fns = evidence.traits(kw)
+    items = evidence.pool(folder, v.get('id'))
+    rules = evidence.rules(kw)
+    # reglas que en este tema separan con claridad a los que rinden de los que no
+    decisive = []
+    for rid in rules:
+        ev = evidence.evaluate(rid, items, kw)
+        if ev and ev['verdict'] in ('apoya', 'contradice'):
+            decisive.append(ev)
     base_thumb = os.path.join(folder, 'thumbnail.jpg')
+    peer_thumbs = [x['thumb'] for x in items if x.get('thumb')]
 
-    res = {'keyword': kw, 'video_title': v.get('title'), 'metric': evidence.METRIC_LABEL[metric] if peers else None,
-           'n_peers': len(peers), 'variants': [], 'feed': _feed(folder, comp),
-           'generated_at': ytlib.now_utc().isoformat(timespec='seconds')}
+    res = {'keyword': kw, 'video_title': v.get('title'), 'n_peers': len(items), 'variants': [],
+           'feed': _feed(folder, comp), 'generated_at': ytlib.now_utc().isoformat(timespec='seconds')}
     for i, var in enumerate(variants):
         label = LABELS[i]
         title = (var.get('title') or '').strip() or v.get('title') or ''
@@ -132,29 +127,36 @@ def compare(folder, variants, keyword=None):
                                   ('chars', 'words', 'caps_ratio', 'has_number', 'question', 'emoji', 'curiosity',
                                    'emotion', 'clickbait_risk', 'keyword_in_title', 'keyword_char_pos',
                                    'visible_mobile_aprox', 'max_similarity_to_competitor')},
-                'title_flags': t['flags'], 'title_score': av.score(t['flags'])}
+                'title_flags': [dict(x) for x in t['flags']], 'title_score': av.score(t['flags'])}
         tm = None
         if thumb_file and thumbs.available():
             tm = thumbs.metrics(os.path.join(out_dir, thumb_file))
-            fl = thumbs.flags(tm, peer_list)
+            fl = thumbs.flags(tm, peer_thumbs)
             item.update(thumb_metrics={k: tm.get(k) for k in ('width', 'height', 'brightness', 'contrast_small',
                                                                 'saturation', 'colorfulness', 'edge_density',
                                                                 'corner_busy', 'distinctiveness_vs_peers')},
                         thumb_flags=fl, thumb_score=av.score(fl))
-        # ¿hace lo que hacen los que mejor rinden en la muestra?
+        # ¿hace lo que hacen los que mejor rinden en este tema?
         probe = {'title': title, 'thumb': tm}
         fit = []
-        for p in pats:
+        for ev in decisive:
             try:
-                ok = trait_fns[p['trait']][1](probe)
+                ok = rules[ev['rule']][2](probe)
             except Exception:
                 ok = None
-            if ok is not None:
-                fit.append({'trait': p['trait'], 'label': p['label'], 'lift': p['lift'], 'follows': bool(ok),
-                            'example': p['examples'][0] if p.get('examples') else None})
+            if ok is None:
+                continue
+            good = ok if ev['verdict'] == 'apoya' else not ok
+            fit.append({'rule': ev['rule'], 'label': ev['do'] if ok else ev['dont'], 'follows': bool(good),
+                        'ratio': ev.get('ratio'), 'summary': ev['summary'],
+                        'example': (ev['examples'] or [None])[0] if ok else (ev['counter'] or [None])[0]})
         item['fit'] = fit
-        scores = [s for s in (item['title_score'], item.get('thumb_score')) if s is not None]
+        sim = evidence.similar(title, items) if items else None
+        item['similar'] = sim
+        scores = [s_ for s_ in (item['title_score'], item.get('thumb_score')) if s_ is not None]
         bonus = 0.3 * sum(1 if f['follows'] else -1 for f in fit)
+        if sim and sim.get('median_perf'):
+            bonus += max(-0.5, min(0.5, math.log2(sim['median_perf']) / 2))
         item['total'] = round(sum(scores) / len(scores) + max(-1.5, min(1.5, bonus)), 2)
         res['variants'].append(item)
 
@@ -182,10 +184,9 @@ def compare(folder, variants, keyword=None):
                    f"{second['label']} {second['total']}).")
     reasons = []
     for f in best['fit']:
-        other = next((g for g in second['fit'] if g['trait'] == f['trait']), None)
+        other = next((g for g in second['fit'] if g['rule'] == f['rule']), None)
         if f['follows'] and other and not other['follows']:
-            reasons.append(f"{best['label']} sigue un patrón de los que mejor rinden en la muestra y {second['label']} no: "
-                           f"{f['label']} ({f['lift']}× más {res['metric']}).")
+            reasons.append(f"{best['label']} hace lo que funciona en este tema y {second['label']} no: {f['summary']}")
     weak = {x['msg'] for x in best['title_flags'] + best.get('thumb_flags', []) if x['level'] in ('alta', 'media')}
     for x in second['title_flags'] + second.get('thumb_flags', []):
         if x['level'] in ('alta', 'media') and x['msg'] not in weak:
@@ -193,7 +194,11 @@ def compare(folder, variants, keyword=None):
     watch = [f"Ojo con {best['label']}: {x['msg']}" for x in best['title_flags'] + best.get('thumb_flags', [])
              if x['level'] in ('alta', 'media')]
     res.update(best=best['label'], gap=gap, verdict=verdict, reasons=reasons[:6] + watch[:3], notes=notes)
-    ytlib.save_json(os.path.join(out_dir, 'variants.json'), res)
+    bs, ss = (best.get('similar') or {}).get('median_perf'), (second.get('similar') or {}).get('median_perf')
+    if bs and ss and bs >= 1.3 * ss:
+        reasons.append(f"Los videos del tema con títulos parecidos a {best['label']} rinden {bs}× la mediana; "
+                       f"los parecidos a {second['label']}, {ss}×.")
+    ytlib.save_json(os.path.join(out_dir, 'comparador.json'), res)
     return res
 
 
@@ -210,7 +215,9 @@ def render(res):
         for f in x['title_flags'] + x.get('thumb_flags', []):
             L.append(f"- [{f['level']}] {f['msg']}")
         for f in x['fit']:
-            L.append(f"- {'✓' if f['follows'] else '✗'} {f['label']} ({f['lift']}× en la muestra)")
+            L.append(f"- {'✓' if f['follows'] else '✗'} {f['label']} ({f['summary']})")
+        if (x.get('similar') or {}).get('median_perf'):
+            L.append(f"- Títulos parecidos en el tema: {x['similar']['median_perf']}× la mediana")
         L.append('')
     L.append('Rúbrica y contraste con la muestra, no una predicción: el veredicto lo da la prueba de YouTube.')
     return '\n'.join(L)

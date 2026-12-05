@@ -37,7 +37,9 @@ python3 scripts/manual_input.py --out analisis/ID --url "<url>" --title "..." --
 ```
 Luego sigue en el paso 5. Nunca pidas contraseñas ni tokens en el chat.
 
-**Atajo:** `python3 scripts/run_all.py "<url>" --out analisis/ID [--query "frase"]` ejecuta los pasos 1, 2, 3 y 5 de una vez y registra qué paso falló. Si el usuario prefiere una interfaz, la app local `analizador/` del repositorio (Lupa) hace lo mismo en el navegador.
+**Atajo:** `python3 scripts/run_all.py "<url>" --out analisis/ID [--query "frase"]` ejecuta los pasos 1, 2, 3 y 5 de una vez y registra qué paso falló. También detecta una prueba A/B/C activa de títulos/miniaturas (`ab_test.py`: variants.json y variants/thumb_N.jpg; quién gana no es público) y arma el nicho para los ejemplos (`evidence.py`: niche.json). En analysis.json, cada recomendación con regla comparable trae `proof` (veredicto apoya/contradice/neutral, resumen y videos de ejemplo): citá esos ejemplos al justificar un consejo y, si el nicho contradice la regla, decilo. Si el usuario prefiere una interfaz, la app local `analizador/` del repositorio (Lupa) hace lo mismo en el navegador.
+
+**Comparar variantes propias:** `python3 scripts/compare_variants.py analisis/ID --title "" --title "Variante B" [--thumb a.jpg --thumb b.jpg]` compara 2-3 combinaciones de título y miniatura (las que el usuario está por probar, o las que detectó `ab_test.py`): rúbrica de cada una, si hace lo que funciona en el tema (reglas con veredicto claro de `evidence.py`), cómo rinden los títulos parecidos y aviso si dos variantes son casi iguales. Escribe `comparador/comparador.json`. Es una lectura de señales, no una predicción: el veredicto lo da la prueba.
 
 **1. Datos del video**
 ```bash
@@ -68,16 +70,6 @@ python3 scripts/keyword_suggestions.py "tema" --deep --lang es --out analisis/ID
 python3 scripts/analyze_video.py analisis/ID [--keyword "frase"] [--goal busqueda|sugeridos|ambos]
 ```
 Produce `analysis.json` (todas las cifras), `report.md` (informe base con tablero, recomendaciones priorizadas y métricas) y, si hay Pillow, `thumb_mobile.png`, `thumb_small.png`, `thumb_gray.png` y `comparison_grid.png`.
-
-Con competencia o videos del canal, cada recomendación que se puede medir trae `evidence_data`: cuántos videos comparables siguen el consejo, su mediana de rendimiento (vistas por día si hay fechas) frente a los que no, y los 3 mejores ejemplos con enlace. `analysis.json → evidence` agrega `patterns` (rasgos que más separan a los mejores de la muestra) y `winners` (videos similares que funcionaron, por vistas por suscriptor cuando se puede). Usalos para justificar cada consejo con ejemplos concretos; si la muestra contradice una regla general, decilo. Es correlación en una muestra chica (el tema, el canal y el momento pesan más), no causa. `search_videos.py --enrich N` (por defecto 15) completa fechas y suscriptores que la búsqueda plana no trae.
-
-**Datos del propietario** (opcional): si en la carpeta hay `owner_analytics.json` (lo genera Lupa al iniciar sesión con Google: totales, curva de retención de 100 puntos, fuentes de tráfico, términos de búsqueda y videos que lo sugieren), `analyze_video.py` agrega la sección «privado»: retención a 30 s y 60 s, caídas fuertes con lo que se dice en ese momento, retención relativa, % visto frente a la mediana del canal y términos de búsqueda que el título no usa. Son datos medidos: pesan más que cualquier heurística de la transcripción.
-
-**Variantes A/B/C** (si el video tiene una prueba «Probar y comparar» o el usuario duda entre opciones)
-```bash
-python3 scripts/compare_variants.py analisis/ID --title "" --title "Variante B" --title "Variante C" [--thumb a.jpg --thumb b.jpg --thumb c.jpg]
-```
-Las variantes de una prueba no son públicas (cada espectador ve una y la API devuelve solo esa): pedí al usuario las otras. Compara rúbrica de título y miniatura, contraste con los patrones de la muestra y avisa si dos variantes son casi iguales. Escribe `variantes/variants.json`. El veredicto real lo da la prueba (YouTube elige por proporción de tiempo de reproducción).
 
 **6. Lectura editorial (lo que los scripts no pueden hacer)**
 - **Mira** `thumbnail.jpg`, `thumb_mobile.png` y `comparison_grid.png`. Evalúa con [miniaturas.md](references/miniaturas.md).
