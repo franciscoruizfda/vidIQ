@@ -42,6 +42,26 @@ FILES = {'thumbnail.jpg', 'thumb_mobile.png', 'thumb_small.png', 'thumb_gray.png
          'report.md', 'analysis.json', 'transcript.json', 'video.json', 'channel.json', 'competitors.json',
          'variants.json', 'niche.json', 'owner.json'}
 RID = re.compile(r'^[\w-]{11}-\d{8}-\d{6}$')
+
+
+def _stamp(name):
+    """Fecha del análisis según el nombre de la carpeta (…-AAAAMMDD-HHMMSS), para ordenar por más reciente."""
+    return name[-15:]
+
+
+def latest_per_key(items, score_key):
+    """Una entrada por video o canal: la más reciente, con cuántas veces se analizó y el puntaje anterior."""
+    groups = {}
+    for it in sorted(items, key=lambda x: _stamp(x['id']), reverse=True):
+        groups.setdefault(it['id'][:-16], []).append(it)
+    out = []
+    for runs in groups.values():
+        first = dict(runs[0])
+        first['runs'] = len(runs)
+        first['prev_score'] = runs[1].get(score_key) if len(runs) > 1 else None
+        first['history'] = [{'id': r['id'], 'created': r.get('created'), 'score': r.get(score_key)} for r in runs[:12]]
+        out.append(first)
+    return out
 CRID = re.compile(r'^UC[\w-]{22}-\d{8}-\d{6}$')
 
 
@@ -136,7 +156,7 @@ class Lupa:
             raise AppError('Informe no encontrado.')
         return path
 
-    def list_reports(self):
+    def list_reports(self, grouped=True):
         out = []
         for p in sorted(self.reports.iterdir(), reverse=True):
             a = p / 'analysis.json'
@@ -152,7 +172,7 @@ class Lupa:
                         'thumbnail': (p / 'thumbnail.jpg').exists(), 'keyword': res.get('keyword'),
                         'average': round(sum(scores) / len(scores), 1) if scores else None,
                         'alerts': sum(1 for r in res.get('recommendations', []) if r['level'] == 'alta')})
-        return out
+        return latest_per_key(out, 'average') if grouped else out
 
     def report(self, rid):
         path = self.folder(rid)
@@ -167,6 +187,7 @@ class Lupa:
         cf = path / 'comparador' / 'comparador.json'
         res['comparador'] = json.loads(cf.read_text(encoding='utf-8')) if cf.exists() else None
         res['id'] = rid
+        res['history'] = next((r['history'] for r in self.list_reports() if r['id'][:-16] == rid[:-16]), [])
         return res
 
     def delete(self, rid):
@@ -193,7 +214,7 @@ class Lupa:
             raise AppError('Informe de canal no encontrado.')
         return path
 
-    def list_channels(self):
+    def list_channels(self, grouped=True):
         out = []
         for p in sorted(self.channel_reports.iterdir(), reverse=True):
             a = p / 'channel_analysis.json'
@@ -208,7 +229,7 @@ class Lupa:
             out.append({'id': p.name, 'title': res['channel'].get('title'), 'subscribers': res['channel'].get('subscribers'),
                         'n': m.get('n'), 'score': m.get('score'), 'created': res.get('generated_at'),
                         'thumb': top if top and (p / 'thumbs' / f'{top}.jpg').exists() else None})
-        return out
+        return latest_per_key(out, 'score') if grouped else out
 
     def channel_report(self, crid):
         path = self.channel_folder(crid)
@@ -216,6 +237,7 @@ class Lupa:
         res['thumbs'] = sorted(p.stem for p in (path / 'thumbs').glob('*.jpg')) if (path / 'thumbs').is_dir() else []
         res['niche_thumbs'] = sorted(p.stem for p in (path / 'niche_thumbs').glob('*.jpg')) if (path / 'niche_thumbs').is_dir() else []
         res['id'] = crid
+        res['history'] = next((c['history'] for c in self.list_channels() if c['id'][:-16] == crid[:-16]), [])
         return res
 
     def start_channel(self, body):

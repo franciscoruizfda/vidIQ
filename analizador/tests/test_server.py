@@ -131,6 +131,24 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.req('/api/channels/../../etc')[0], 404)
         code, body = self.req('/api/channel', {'channel': 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'})
         self.assertEqual(code, 400)
+        # un segundo análisis del mismo canal reemplaza la tarjeta del inicio y deja el anterior en el historial
+        crid2 = crid[:-16] + '-20261206-090000'
+        folder2 = os.path.join(self.dir, 'canales', crid2)
+        shutil.copytree(folder, folder2)
+        a2 = os.path.join(folder2, 'channel_analysis.json')
+        res2 = json.load(open(a2, encoding='utf-8'))
+        res2['metrics']['score'] = (res['metrics']['score'] or 0) + 1
+        res2['generated_at'] = '2026-12-06T09:00:00+00:00'
+        json.dump(res2, open(a2, 'w', encoding='utf-8'))
+        listed = json.loads(self.req('/api/channels')[1])
+        mine = [c for c in listed if c['id'][:-16] == crid[:-16]]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(mine[0]['id'], crid2)
+        self.assertEqual(mine[0]['runs'], 2)
+        self.assertEqual(mine[0]['prev_score'], res['metrics']['score'])
+        hist = json.loads(self.req('/api/channels/' + crid)[1])['history']
+        self.assertEqual([h['id'] for h in hist], [crid2, crid])
+        self.assertEqual(self.req(f'/api/channels/{crid2}/delete', {})[0], 200)
         self.assertEqual(self.req(f'/api/channels/{crid}/delete', {})[0], 200)
         self.assertFalse(os.path.exists(folder))
 

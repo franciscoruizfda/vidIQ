@@ -276,13 +276,13 @@ async function home(mode = 'video') {
       <input id="kq" required placeholder="Tema, p. ej. pan casero" aria-label="Tema" autocomplete="off">
       <select id="kl" aria-label="Idioma"><option value="es">es</option><option value="en">en</option><option value="pt">pt</option></select>
       <label class="check"><input id="kd" type="checkbox" checked> A fondo</label><button>${ic('search')} Buscar</button></form>`};
-  const hv = `<section class="hsec"><h2 class="sec">${ic('play')} Videos analizados</h2><div id="history" class="history"><p class="muted">Cargando…</p></div></section>`;
-  const hc = `<section class="hsec"><h2 class="sec">${ic('tv')} Canales analizados</h2><div id="chistory" class="history"><p class="muted">Cargando…</p></div></section>`;
+  const hv = `<section class="hsec"><h2 class="sec">${ic('play')} Videos analizados <small id="hvn"></small></h2><div id="history" class="history"><p class="muted">Cargando…</p></div></section>`;
+  const hc = `<section class="hsec"><h2 class="sec">${ic('tv')} Canales analizados <small id="hcn"></small></h2><div id="chistory" class="history"><p class="muted">Cargando…</p></div></section>`;
   render(`<section class="hero">
     <nav class="modes" aria-label="Qué analizar">${MODES.map(([k, icn, l]) => `<a href="#/${k === 'video' ? '' : 'inicio/' + k}" class="${k === M[0] ? 'on' : ''}"${k === M[0] ? ' aria-current="page"' : ''}>${ic(icn, 'lg')}<span>${l}</span></a>`).join('')}</nav>
     <h1>${M[3]}</h1><p>${M[4]}</p>${forms[M[0]]}
     <div id="status" class="chips"></div></section>
-    ${M[0] === 'palabras' ? '<div id="kres"></div>' : M[0] === 'canal' ? hc + hv : hv + hc}`);
+    ${M[0] === 'palabras' ? '<div id="kres"></div>' : '<div id="lastb"></div>' + (M[0] === 'canal' ? hc + hv : hv + hc)}`);
   const v = id => document.getElementById(id);
   if (M[0] === 'video') v('go').onsubmit = async e => {
     e.preventDefault();
@@ -303,21 +303,67 @@ async function home(mode = 'video') {
     v('status').innerHTML = (!s.ytdlp ? chip(false, 'yt-dlp', 'pip3 install yt-dlp') : '') + (!s.pillow ? chip(false, 'Análisis de miniatura', 'pip3 install pillow') : '') +
       (!s.ytdlp && !s.api_key ? '<p class="warn">Sin yt-dlp ni API key solo se obtiene el título. Instalá yt-dlp o usá la <a href="#/manual">carga manual</a>.</p>' : '');
   }).catch(() => {});
-  api('/api/reports').then(list => {
-    v('history').innerHTML = list.length ? list.map(r => `<a class="card hist" href="#/r/${r.id}">
-      ${r.thumbnail ? `<img src="/files/${r.id}/thumbnail.jpg" alt="">` : '<div class="noimg">sin miniatura</div>'}
-      <div><strong>${esc(r.title)}</strong><span class="muted">${esc(r.channel || '')} · ${compact(r.views)} vistas</span>
-      <span><span class="score ${scoreClass(r.average)}">${r.average ?? '–'}</span>${r.alerts ? `<span class="pill bad">${ic('alert')} ${r.alerts} urgente${r.alerts > 1 ? 's' : ''}</span>` : ''}
-      <small class="muted">${new Date(r.created).toLocaleDateString('es-AR')}</small></span></div></a>`).join('')
-      : '<p class="muted">Todavía no analizaste ningún video.</p>';
-  }).catch(err => { v('history').textContent = err.message; });
-  api('/api/channels').then(list => {
-    v('chistory').innerHTML = list.length ? list.map(c => `<a class="card hist" href="#/c/${c.id}">
-      ${c.thumb ? `<img src="/cfiles/${c.id}/thumbs/${c.thumb}.jpg" alt="">` : `<div class="noimg">${ic('tv', 'lg')}</div>`}
-      <div><strong>${esc(c.title || 'Canal')}</strong><span class="muted">${c.subscribers ? compact(c.subscribers) + ' suscriptores · ' : ''}${c.n || 0} videos</span>
-      <span><span class="score ${scoreClass(c.score)}">${c.score ?? '–'}</span><small class="muted">${c.created ? new Date(c.created).toLocaleDateString('es-AR') : ''}</small></span></div></a>`).join('')
-      : '<p class="muted">Todavía no analizaste ningún canal. Elegí «Un canal» arriba.</p>';
-  }).catch(err => { v('chistory').textContent = err.message; });
+  const byDate = l => l.slice().sort((x, y) => String(y.created || '').localeCompare(String(x.created || '')));
+  Promise.all([api('/api/reports').catch(err => { v('history').textContent = err.message; return []; }),
+               api('/api/channels').catch(err => { v('chistory').textContent = err.message; return []; })]).then(([vids, chans]) => {
+    vids = byDate(vids); chans = byDate(chans);
+    v('history').innerHTML = vids.length ? vids.map(x => histCard(x, 'video')).join('') : '<p class="muted">Todavía no analizaste ningún video.</p>';
+    v('chistory').innerHTML = chans.length ? chans.map(x => histCard(x, 'canal')).join('') : '<p class="muted">Todavía no analizaste ningún canal. Elegí «Un canal» arriba.</p>';
+    v('hvn').textContent = vids.length ? `${vids.length} · del más reciente al más viejo` : '';
+    v('hcn').textContent = chans.length ? `${chans.length} · del más reciente al más viejo` : '';
+    const lv = vids[0], lc = chans[0];
+    const last = lv && (!lc || String(lv.created) > String(lc.created)) ? [lv, 'video'] : lc ? [lc, 'canal'] : null;
+    if (last) { v('lastb').innerHTML = lastBanner(...last); applyDynamic(v('lastb')); }
+  });
+}
+// «hace 5 min», «hace 3 h», «ayer», «hace 4 días» o la fecha
+function ago(iso) {
+  if (!iso) return '';
+  const d = new Date(iso), m = (Date.now() - d) / 60000;
+  if (isNaN(m)) return '';
+  if (m < 1) return 'recién';
+  if (m < 60) return `hace ${Math.round(m)} min`;
+  if (m < 60 * 24) return `hace ${Math.round(m / 60)} h`;
+  if (m < 60 * 48) return 'ayer';
+  if (m < 60 * 24 * 7) return `hace ${Math.round(m / 1440)} días`;
+  return d.toLocaleDateString('es-AR');
+}
+const isNew = iso => iso && (Date.now() - new Date(iso)) < 864e5;
+// cambio de puntaje frente al análisis anterior del mismo video o canal
+function delta(now, prev) {
+  if (now == null || prev == null) return '';
+  const d = Math.round((now - prev) * 10) / 10;
+  if (!d) return `<span class="delta same" title="Igual que el análisis anterior">= ${num(prev)}</span>`;
+  return `<span class="delta ${d > 0 ? 'up' : 'down'}" title="Antes: ${num(prev)}">${ic(d > 0 ? 'up' : 'down')} ${d > 0 ? '+' : ''}${num(d)}</span>`;
+}
+// tarjeta del inicio: una por video o canal, la del análisis más reciente
+function histCard(x, kind) {
+  const ch = kind === 'canal', score = ch ? x.score : x.average;
+  const img = ch ? (x.thumb ? `/cfiles/${x.id}/thumbs/${x.thumb}.jpg` : '') : (x.thumbnail ? `/files/${x.id}/thumbnail.jpg` : '');
+  const sub = ch ? `${x.subscribers ? compact(x.subscribers) + ' suscriptores · ' : ''}${x.n || 0} videos` : `${esc(x.channel || '')} · ${compact(x.views)} vistas`;
+  return `<a class="card hist${isNew(x.created) ? ' fresh' : ''}" href="#/${ch ? 'c' : 'r'}/${x.id}">
+    <span class="himg2">${img ? `<img src="${img}" alt="">` : `<span class="noimg">${ic(ch ? 'tv' : 'play', 'lg')}</span>`}${isNew(x.created) ? '<span class="newb">Nuevo</span>' : ''}</span>
+    <div><strong>${esc(x.title || (ch ? 'Canal' : 'Video'))}</strong><span class="muted">${sub}</span>
+    <span><span class="score ${scoreClass(score)}">${score ?? '–'}</span>${delta(score, x.prev_score)}
+      ${x.alerts ? `<span class="pill bad">${ic('alert')} ${x.alerts}</span>` : ''}</span>
+    <span class="when">${ic('clock')} ${ago(x.created)}${x.runs > 1 ? ` · ${x.runs} análisis` : ''}</span></div></a>`;
+}
+// lo último que analizaste, grande, arriba de todo
+function lastBanner(x, kind) {
+  const ch = kind === 'canal', score = ch ? x.score : x.average;
+  const img = ch ? (x.thumb ? `/cfiles/${x.id}/thumbs/${x.thumb}.jpg` : '') : (x.thumbnail ? `/files/${x.id}/thumbnail.jpg` : '');
+  return `<a class="lastb" href="#/${ch ? 'c' : 'r'}/${x.id}">${img ? `<img src="${img}" alt="">` : ''}
+    <div class="lastinfo"><p class="eyebrow">${ic('clock')} Lo último que analizaste · ${ago(x.created)}</p>
+      <h2>${esc(x.title || '')}</h2><p class="muted">${ch ? 'Análisis de canal' : 'Análisis de video'}${x.runs > 1 ? ` · ${x.runs} veces` : ''} ${delta(score, x.prev_score)}</p>
+      <span class="button small">${ic('arrow')} Abrir informe</span></div>${ring(score, 'de 10')}</a>`;
+}
+// otros análisis del mismo video o canal, para volver a uno anterior
+function historyStrip(hist, cur, base) {
+  if (!hist || hist.length < 2) return '';
+  return `<div class="hstrip">${ic('clock')}<span class="muted">Análisis de este ${base === 'c' ? 'canal' : 'video'}:</span>
+    ${hist.map((h, i) => `<a class="hrun${h.id === cur ? ' on' : ''}" href="#/${base}/${h.id}"${h.id === cur ? ' aria-current="page"' : ''}>
+      ${h.created ? new Date(h.created).toLocaleDateString('es-AR', {day: 'numeric', month: 'short'}) : '?'}${i === 0 ? ' (último)' : ''}
+      <b class="${scoreClass(h.score)}">${h.score ?? '–'}</b></a>`).join('')}</div>`;
 }
 const chip = (ok, label, hint) => `<span class="chip ${ok ? 'ok' : 'off'}" title="${esc(ok ? 'Disponible' : hint)}">${ok ? '✓' : '–'} ${label}${ok ? '' : ` <small>${esc(hint)}</small>`}</span>`;
 
@@ -411,6 +457,7 @@ async function report(id, tab) {
           <button>Recalcular</button></form></details>
         <button class="tbtn danger" id="del">${ic('trash')}<span>Eliminar</span></button></div>
     </div></section>
+    ${historyStrip(r.history, id, 'r')}
     ${S.variantes?.metrics?.test ? `<a class="abbanner" href="#/r/${id}/ab">${ic('flask')} <b>Prueba A/B/C activa</b> · ${S.variantes.metrics.titles.length} títulos y ${S.variantes.metrics.thumbnails.length} miniaturas en prueba → ver variantes</a>` : ''}
     <nav class="tabs">${TABS.filter(([k]) => tabVisible(k, r)).map(([k, l, i]) => `<a href="#/r/${id}/${k}" class="${k === tab ? 'active' : ''}">${ic(i)}<span>${l}</span></a>`).join('')}</nav>
     <section class="tab">${(views[tab] || tabSummary)(r, S, id)}</section>`);
@@ -913,6 +960,7 @@ async function channelReport(crid) {
         <a class="tbtn" href="/cfiles/${crid}/channel_report.md">${ic('download')}<span>Informe .md</span></a>
         <button class="tbtn" id="credo">${ic('refresh')}<span>Volver a analizar</span></button>
         <button class="tbtn danger" id="cdel">${ic('trash')}<span>Eliminar</span></button></div></div></section>
+  ${historyStrip(r.history, crid, 'c')}
   <div class="kpis wide4">
     ${kpi('eye', compact(m.median_views), m.main_group === 'Shorts' ? 'vistas medianas por Short' : 'vistas medianas por video')}
     ${m.n_shorts && m.n_long ? kpi('zap', compact(m.median_views_shorts), `mediana de Shorts (${m.n_shorts})`) : ''}
