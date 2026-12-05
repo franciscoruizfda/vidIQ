@@ -285,7 +285,24 @@ function job(id) {
     <div class="progress"><i id="jobbar" data-w="3"></i></div><ol id="steps" class="steps"></ol></section>`);
   const tick = async () => {
     let j;
-    try { j = await api('/api/jobs/' + id); } catch (err) { clearInterval(pollTimer); document.getElementById('jobmsg').textContent = err.message; return; }
+    const msg = document.getElementById('jobmsg');
+    if (!msg) { clearInterval(pollTimer); return; }
+    try { j = await api('/api/jobs/' + id); tick.fails = 0; } catch (err) {
+      // un corte de conexión pasajero no corta el análisis: reintentar ~1 minuto antes de rendirse
+      if (/no encontrado/i.test(err.message)) {
+        clearInterval(pollTimer);
+        msg.innerHTML = `<span class="warn">Lupa se reinició y este análisis se perdió.</span> <a href="#/inicio/canal">Volvé a empezarlo</a>.`;
+        return;
+      }
+      tick.fails = (tick.fails || 0) + 1;
+      msg.textContent = 'Sin respuesta de Lupa, reintentando…';
+      if (tick.fails >= 50) {
+        clearInterval(pollTimer);
+        msg.innerHTML = '<span class="warn">Lupa no responde. Revisá que su ventana negra siga abierta; si se cerró, abrila de nuevo con «Abrir Lupa».</span>';
+      }
+      return;
+    }
+    if (tick.fails === 0 && msg.textContent.startsWith('Sin respuesta')) msg.textContent = 'Entre 20 segundos y un par de minutos.';
     const isCh = j.kind === 'channel';
     const order = isCh ? ['canal', 'fechas', 'miniaturas', 'nicho', 'análisis'] : ['video', 'variantes', ...(j.steps.some(s => s.step === 'privado') ? ['privado'] : []), 'canal', 'competencia', 'ejemplos', 'análisis'];
     const steps = order.map(n => j.steps.find(s => s.step === n) || {step: n, status: 'pending', detail: ''}).concat(j.steps.filter(s => !order.includes(s.step)));
