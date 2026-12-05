@@ -67,7 +67,8 @@ def dominants(videos, share=0.4):
         n += 1
         for w in set(tk.content_words(_clean(v.get('title')))):
             cnt[w] = cnt.get(w, 0) + 1
-    return [(w, tk.stem(tk.strip_accents(w))) for w, c in sorted(cnt.items(), key=lambda kv: -kv[1]) if n and c >= share * n][:3]
+    # orden fijo (frecuencia y después alfabético): el resultado no puede depender del orden interno de Python
+    return [(w, tk.stem(tk.strip_accents(w))) for w, c in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0])) if n and c >= share * n]
 
 
 def queries(videos, limit=5):
@@ -300,14 +301,15 @@ def _idea_label(vids, skip):
     for x in vids:
         for s_ in evidence.stems(x.get('title')):
             count[s_] = count.get(s_, 0) + 1
-    best = max(vids, key=lambda x: x['perf'])
+    best = max(vids, key=lambda x: (x['perf'], x['id']))
     words = []
-    for w in tk.content_words(_clean(best.get('title'))):
+    for pos, w in enumerate(tk.content_words(_clean(best.get('title')))):
         s_ = tk.stem(tk.strip_accents(w))
-        if s_ in skip or count.get(s_, 0) < max(2, len(vids) / 2) or w in words:
+        if s_ in skip or count.get(s_, 0) < max(2, len(vids) / 2) or w in [x[2] for x in words]:
             continue
-        words.append(w)
-    return ' '.join(words[:6])
+        words.append((-count[s_], pos, w))
+    keep = sorted(sorted(words)[:4], key=lambda x: x[1])  # las 4 más repetidas, en el orden del título
+    return ' '.join(w for _, _, w in keep)
 
 
 def new_topics(own, others, common=()):
@@ -322,7 +324,7 @@ def new_topics(own, others, common=()):
         if len(ids) >= 2:
             cands.append(ids)
     clusters = []
-    for ids in sorted(cands, key=len, reverse=True):
+    for ids in sorted(cands, key=lambda c: (-len(c), sorted(c))):
         for cl in clusters:
             if len(cl & ids) >= 0.5 * min(len(cl), len(ids)):
                 cl |= ids
@@ -342,11 +344,15 @@ def new_topics(own, others, common=()):
         if r < 1.4 or len(chans) < 2 or len(label.split()) < 2:
             continue
         ls = evidence.stems(label)
-        if any(len(ls & o) >= 0.7 * len(ls) for o in own_stems):
+        overlap = sorted(((len(ls & o) / len(ls), i) for i, o in enumerate(own_stems)), reverse=True)
+        if overlap and overlap[0][0] >= 0.75:
             continue  # el canal ya hizo un video así
-        ex = sorted(vids, key=lambda x: -x['perf'])[:4]
+        close = own[overlap[0][1]] if overlap and overlap[0][0] >= 0.4 else None
+        why = (f"Tenés «{close.get('title')}», pero no esta variante, que funciona en {len(chans)} canales de tu tema." if close
+               else f'Funciona en {len(chans)} canales de tu tema y vos todavía no lo hiciste.')
+        ex = sorted(vids, key=lambda x: (-x['perf'], x['id']))[:4]
         out.append({'id': 'nuevo:' + label, 'kind': 'tema nuevo', 'area': 'tema', 'title': f'Probá un video sobre «{label}»',
-                    'why': f'Funciona en {len(chans)} canales de tu tema y vos todavía no lo hiciste.',
+                    'why': why,
                     'own': None, 'niche': {'ratio': round(r, 2), 'verdict': 'apoya', 'n': len(others), 'n_yes': len(vids)},
                     'examples': [_ex(x) for x in ex], 'own_examples': [], 'score': round(math.log(r) * 0.8, 3)})
     return sorted(out, key=lambda a: -a['score'])
