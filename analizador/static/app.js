@@ -138,7 +138,8 @@ function cmpBars(rows) {
   const max = Math.max(1, ...rows.flatMap(c => [c.yes, c.no]));
   return `<div class="cmp">${rows.map(c => `<div class="cmprow"><p class="cmplab">${ic(c.label === 'Tu canal' ? 'tv' : 'users')} ${esc(c.label)}</p>
     <div class="cmpbar"><span>Lo hacen <small>${c.n_yes}</small></span><div class="bar"><i class="good" data-w="${c.yes / max * 100}"></i></div><b class="good">${xfmt(c.yes)}</b></div>
-    <div class="cmpbar"><span>No lo hacen <small>${c.n_no}</small></span><div class="bar"><i class="low" data-w="${c.no / max * 100}"></i></div><b>${xfmt(c.no)}</b></div></div>`).join('')}</div>`;
+    <div class="cmpbar"><span>No lo hacen <small>${c.n_no}</small></span><div class="bar"><i class="low" data-w="${c.no / max * 100}"></i></div><b>${xfmt(c.no)}</b></div>
+    ${c.no > 0 ? `<p class="cmpres ${c.yes / c.no >= 1.15 ? 'good' : c.yes / c.no <= 0.87 ? 'bad' : ''}">${xfmt(c.yes)} ÷ ${xfmt(c.no)} = <b>${xfmt(c.yes / c.no)}</b> ${c.yes >= c.no ? 'más vistas si lo hacés' : 'acá rinde menos'}</p>` : ''}</div>`).join('')}</div>`;
 }
 
 // duración: tu canal frente a otros canales, por tramo
@@ -155,8 +156,9 @@ function actionDetail(a, th) {
   const d = a.detail;
   return `<details class="more"><summary>${ic('list')} Ver el detalle</summary><div class="morebody">
     ${d.why_long ? `<div class="mblock"><h4>${ic('info')} Por qué funciona</h4><p>${esc(d.why_long)}</p></div>` : ''}
-    ${cmpBars(d.compare || []) ? `<div class="mblock"><h4>${ic('bars')} La prueba <small>rendimiento mediano: 1× es un video típico</small></h4>
-      <p class="small muted">Videos que ${esc(d.do)} frente a los que ${esc(d.dont)}.</p>${cmpBars(d.compare)}</div>` : ''}
+    ${cmpBars(d.compare || []) ? `<div class="mblock"><h4>${ic('bars')} La prueba</h4>
+      <p class="small muted">Videos que ${esc(d.do)} frente a los que ${esc(d.dont)}. Cada barra es el rendimiento de un video típico de ese grupo
+        (1× = lo normal en ese canal o tema). El × de la tarjeta es la división entre las dos: cuántas veces más vistas tiene el que lo hace.</p>${cmpBars(d.compare)}</div>` : ''}
     ${(d.buckets || []).length ? `<div class="mblock"><h4>${ic('clock')} Por duración</h4>${bucketBars(d.buckets)}</div>` : ''}
     ${(d.how || []).length ? `<div class="mblock"><h4>${ic('check')} Cómo aplicarlo</h4><ul class="how">${d.how.map(h => `<li>${esc(h)}</li>`).join('')}</ul></div>` : ''}
     ${d.closest ? `<div class="mblock"><h4>${ic('tv')} Lo más parecido que ya hiciste</h4><div class="pkgrid">${pkCard(d.closest, th, true)}</div></div>` : ''}

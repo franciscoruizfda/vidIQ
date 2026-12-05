@@ -616,3 +616,5 @@ button.icon .ic { width: 15px; height: 15px; }
 .skbase { margin: .3rem 0 0; }
 .sknote { display: flex; gap: .4rem; align-items: flex-start; margin-top: .7rem; }
 @media (max-width: 560px) { .sks { grid-template-columns: 1fr; } .bktrow { grid-template-columns: 5.5rem 1fr 3.4rem 1fr 3.4rem; } }
+.cmpres { margin: .15rem 0 0 !important; font-size: .8rem; color: var(--muted) !important; text-align: right; }
+.cmpres b { color: var(--text); } .cmpres.good b { color: var(--good); } .cmpres.bad b { color: var(--bad); }

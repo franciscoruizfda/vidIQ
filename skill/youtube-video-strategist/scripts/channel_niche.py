@@ -274,7 +274,17 @@ def actions(own, others, m, recent_n=10):
     """Acciones concretas, ordenadas por respaldo: en el canal y en otros canales del tema.
 
     own: videos del canal con 'perf' (y 'thumb'); others: niche_items(); m: métricas del canal.
+    Si salen menos de 3, se aceptan reglas que ya cumple parte de los últimos videos y más temas nuevos.
     """
+    out = _actions(own, others, m, recent_n)
+    if len(out) < 3:
+        more = _actions(own, others, m, recent_n, min_gap=0.15, n_new=4)
+        seen = {a['id'] for a in out}
+        out += [a for a in more if a['id'] not in seen][:3 - len(out)]
+    return out
+
+
+def _actions(own, others, m, recent_n=10, min_gap=0.3, n_new=2):
     acts = []
     recent = sorted([v for v in own if v.get('age_days') is not None], key=lambda v: v['age_days'])[:recent_n]
 
@@ -293,7 +303,7 @@ def actions(own, others, m, recent_n=10):
         if not flags:
             continue
         gap = 1 - sum(flags) / len(flags)  # parte de los últimos videos que NO lo hace
-        if gap < 0.3:
+        if gap < min_gap:
             continue
         score = gap * (sum(math.log(p['ratio']) for p in sup) + (0.4 if len(sup) == 2 else 0))
         do, dont = evidence.rules(None)[rid][:2]
@@ -335,7 +345,7 @@ def actions(own, others, m, recent_n=10):
                      'score': round(sup * 0.9, 3)})
 
     # ---- temas que funcionan en otros canales y el canal no tocó
-    for idea in new_topics(own, others, common_niche)[:2]:
+    for idea in new_topics(own, others, common_niche)[:n_new]:
         acts.append(idea)
 
     # ---- duración
@@ -565,57 +575,155 @@ def look_alikes(own_top, others, k=8):
 
 # ================================================================ bocetos de título y miniatura
 
-FILLER = {'mejor', 'mejores', 'nuevo', 'nueva', 'como', 'cómo', 'todo', 'toda', 'así', 'asi'}
+FILLER = {'mejor', 'mejores', 'nuevo', 'nueva', 'como', 'cómo', 'todo', 'toda', 'todos', 'así', 'asi'}
+# tildes que faltan a menudo en títulos (las de -ción/-sión salen por regla)
+ACCENTS = {'tenes': 'tenés', 'sabes': 'sabés', 'podes': 'podés', 'queres': 'querés', 'intente': 'intenté', 'gane': 'gané',
+           'jugue': 'jugué', 'probe': 'probé', 'deje': 'dejé', 'compre': 'compré', 'rompi': 'rompí', 'perdi': 'perdí',
+           'facil': 'fácil', 'dificil': 'difícil', 'rapido': 'rápido', 'ultimo': 'último', 'ultima': 'última',
+           'numero': 'número', 'tactica': 'táctica', 'tacticas': 'tácticas', 'guia': 'guía', 'increible': 'increíble',
+           'tecnica': 'técnica', 'tecnicas': 'técnicas', 'basico': 'básico', 'basicos': 'básicos', 'metodo': 'método',
+           'record': 'récord', 'campeon': 'campeón', 'clasico': 'clásico', 'aqui': 'aquí', 'asi': 'así', 'despues': 'después',
+           'jamas': 'jamás', 'demas': 'demás', 'tambien': 'también', 'aun': 'aún', 'version': 'versión'}
+WORD = r"[\wáéíóúüñÁÉÍÓÚÜÑ']+"
+# primera persona en pasado al empezar el título: es una historia («Dejé que…», «Rompí…»), no un tema
+_STORY_START = re.compile(r'^(así|asi|[a-záéíóúñ]+[éí]|intente|gane|jugue|probe|deje|compre|rompi|perdi)$')
 
 
-def _natural(title, stems_, max_words=7):
-    """Tramo del título de referencia que contiene las palabras de la idea, con sus conectores («sensibilidad y configuración para mando»)."""
-    toks = re.findall(r"[\wáéíóúüñÁÉÍÓÚÜÑ']+", title or '')
-    idx = [i for i, t in enumerate(toks) if tk.stem(tk.strip_accents(t.lower())) in stems_]
+class Casing:
+    """Mayúsculas y tildes aprendidas de los títulos del tema: «Fortnite», «Xbox», «IA», «configuración»."""
+
+    def __init__(self, titles):
+        forms, accented = {}, {}
+        for t in titles:
+            toks = re.findall(WORD, t or '')
+            caps_title = sum(w.isupper() for w in toks) > 0.7 * max(len(toks), 1)
+            mid = [w for w in toks[1:] if len(w) > 3 and not w.isupper()]
+            title_case = len(mid) >= 2 and sum(w[:1].isupper() for w in mid) > 0.6 * len(mid)  # «Todo lo que Tenés Que Saber»
+            for i, w in enumerate(toks):
+                k = w.lower()
+                bare = tk.strip_accents(k)
+                if bare != k and len(k) > 3:
+                    accented.setdefault(bare, {}).setdefault(k, 0)
+                    accented[bare][k] += 1
+                if i == 0 or caps_title or (title_case and not w.isupper()):
+                    continue
+                kind = 'upper' if w.isupper() and len(w) > 1 else 'cap' if w[:1].isupper() else 'lower'
+                forms.setdefault(bare, {}).setdefault(kind, 0)
+                forms[bare][kind] += 1
+        self.forms, self.accented = forms, accented
+
+    def word(self, w, first=False):
+        k = w.lower()
+        bare = tk.strip_accents(k)
+        if k == bare and len(k) > 3:
+            if bare in self.accented:
+                k = max(self.accented[bare].items(), key=lambda x: (x[1], x[0]))[0]
+            elif bare in ACCENTS:
+                k = ACCENTS[bare]
+            elif re.search(r'[cs]ion$', k):
+                k = k[:-3] + 'ión'
+        f = self.forms.get(bare, {})
+        up, cap, low = f.get('upper', 0), f.get('cap', 0), f.get('lower', 0)
+        if 1 < len(w) <= 4 and k not in tk.STOP and k not in FILLER and (w.isupper() or up > cap + low) and up >= cap + low:
+            return k.upper()  # sigla: IA, FNCS, PC
+        if cap > low and k not in tk.STOP:
+            return k[:1].upper() + k[1:]
+        return k[:1].upper() + k[1:] if first else k
+
+    def text(self, t, first=True):
+        out, i = [], 0
+        for m_ in re.finditer(WORD, t):
+            out.append(t[i:m_.start()])
+            out.append(self.word(m_.group(0), first=first and not ''.join(out).strip(' ¿¡"«')))
+            i = m_.end()
+        out.append(t[i:])
+        return ''.join(out)
+
+
+def _natural(title, stems_, max_words=5):
+    """Tramo natural del título que contiene las palabras de la idea, con sus conectores («sensibilidad para mando en Xbox»)."""
+    toks = re.findall(WORD, title or '')
+    hit = [tk.stem(tk.strip_accents(t.lower())) in stems_ for t in toks]
+    idx = [i for i, h in enumerate(hit) if h]
     if not idx:
         return ''
-    a, b = min(idx), max(idx)
-    while a < b and toks[a].lower() in FILLER:
+    best = None
+    for a in idx:  # la ventana de hasta max_words palabras que junta más palabras de la idea
+        for b in idx:
+            if a <= b < a + max_words:
+                cand = (sum(hit[a:b + 1]), -(b - a), -a, a, b)
+                best = max(best, cand) if best else cand
+    a, b = best[3], best[4]
+    while a < b and (toks[a].lower() in FILLER or toks[a].lower() in tk.STOP):
         a += 1
-    span = toks[a:b + 1]
-    if len(span) > max_words:
-        span = [toks[i] for i in idx if toks[i].lower() not in FILLER][:4]
-    return ' '.join(w.lower() for w in span)
+    while b > a and toks[b].lower() in tk.STOP:
+        b -= 1
+    return ' '.join(toks[a:b + 1])
 
 
-def _caps(title, words):
-    """Minúsculas salvo la primera letra y 1-2 palabras de énfasis en MAYÚSCULAS."""
-    t = title[:1].upper() + title[1:]
-    for w in words[:2]:
-        t = re.sub(r'(?<!\w)' + re.escape(w) + r'(?!\w)', w.upper(), t, count=1, flags=re.I)
-    return t
+def _short(title, limit=56):
+    """Corta un título largo en una pausa natural o entre palabras, sin dejar conectores colgando."""
+    t = re.split(r'\s+[|(\[]|\s+-\s+|[!?¡¿]', title.strip())[0].strip() or title.strip()
+    if len(t) <= limit:
+        return t
+    toks = t.split()
+    while toks and len(' '.join(toks)) > limit:
+        toks.pop()
+    while len(toks) > 2 and toks[-1].lower() in tk.STOP:
+        toks.pop()
+    return ' '.join(toks)
 
 
-def _fit(title):
-    return title if len(title) <= 70 else title[:67].rstrip() + '…'
+# fórmulas: todas empiezan por el tema y llevan UNA palabra de énfasis (lo que rinde en el canal y en el nicho)
+TEMPLATES = ['{P}: lo que NADIE te cuenta', '{P}: 5 claves que tenés que SABER', '{P}: ¿vale la pena? Lo PROBÉ',
+             '{P} explicado FÁCIL, paso a paso', '{P}: los ERRORES que más se repiten', '{P}: guía rápida para MEJORAR']
+EVENT_TEMPLATES = ['{P}: así se VIVIÓ', '{P}: lo que NADIE vio', '{P}: las jugadas CLAVE', '{P}: quién GANÓ y por qué',
+                   '{P}: lo MEJOR en 10 minutos']
+EVENT = {'mundial', 'final', 'finales', 'torneo', 'copa', 'fncs', 'campeonato', 'liga', 'temporada', 'evento', 'actualizacion',
+         'update', 'parche', 'season', 'cup', 'major', 'clasificatoria', 'clasificatorias', 'mundiales', 'competencia'}
+STORY = ['{T} y pasó ESTO', '{T}: ¿FUNCIONÓ?', '{T} (el RESULTADO)']
 
 
-def _titles(phrase, kind):
-    """Tres bocetos con fórmulas distintas (resultado, número, pregunta) alrededor de la frase del tema."""
-    p = phrase.strip()
-    key = max([w for w in p.split() if w not in FILLER and w not in tk.STOP and len(w) > 3] or [p.split()[0]], key=len)
-    P = p[:1].upper() + p[1:]
-    forms = [(f'{P}: lo que nadie te contó', [key]), (f'5 claves de {p} (explicado fácil)', [key]),
-             (f'¿Vale la pena? {P} a prueba', ['pena'])]
-    if kind == 'rehacer':
-        forms = forms[:2]
-    return [_fit(_caps(t, w)) for t, w in forms]
+def _titles(phrase, case, offset=0, n=3):
+    P = case.text(_short(phrase, 34))
+    is_event = any(tk.strip_accents(w.lower()) in EVENT for w in re.findall(WORD, phrase))
+    pool = EVENT_TEMPLATES if is_event else TEMPLATES
+    return [pool[(offset + j) % len(pool)].format(P=P) for j in range(n)]
 
 
-def _thumb_text(phrase, skip):
-    ok = [w for w in phrase.split() if w not in FILLER and w not in tk.STOP and len(w) > 2]
-    ws = [w for w in ok if tk.stem(tk.strip_accents(w)) not in skip] or ok or phrase.split()
-    return ' '.join(w.upper() for w in sorted(ws, key=lambda w: (-len(w), w))[:2])
+def _story_titles(title, case, offset=0, n=2):
+    T = case.text(_short(title.lower(), 50))
+    return [STORY[(offset + j) % len(STORY)].format(T=T) for j in range(n)]
+
+
+def _is_story(title):
+    toks = re.findall(WORD, (title or '').lower())
+    return bool(toks) and bool(_STORY_START.match(toks[0]))
+
+
+def _thumb_text(src_title, phrase, skip, case):
+    """1 o 2 palabras grandes: las que el creador ya resaltó en MAYÚSCULAS, o las del tema, en el orden del título."""
+    toks = re.findall(WORD, src_title or '')
+    caps_title = sum(w.isupper() for w in toks) > 0.7 * max(len(toks), 1)
+    pick = [] if caps_title else [w for w in toks if w.isupper() and len(w) > 1 and w.lower() not in tk.STOP
+                                  and w.lower() not in FILLER]
+    if not pick:
+        ok = [w for w in re.findall(WORD, phrase) if w.lower() not in FILLER and w.lower() not in tk.STOP and len(w) > 2]
+        ws = [w for w in ok if tk.stem(tk.strip_accents(w.lower())) not in skip] or ok
+        keep = set(sorted(ws, key=lambda w: (-len(w), w))[:2])
+        pick = [w for w in ws if w in keep]
+    seen, out = set(), []
+    for w in pick:
+        if w.lower() not in seen:
+            seen.add(w.lower())
+            out.append(case.word(w).upper())
+    return ' '.join(out[:2])
 
 
 def sketches(acts, pk, own, others, k=6):
     """Bocetos de título y miniatura para las ideas (temas) y para rehacer videos propios, basados en referencias."""
     skip = {d[1] for d in dominants(own)}
+    case = Casing([x.get('title') for x in list(own) + list(others)])
     out = []
     for a in acts:
         if a['kind'] not in ('tema', 'tema nuevo') or not a.get('examples'):
@@ -623,20 +731,24 @@ def sketches(acts, pk, own, others, k=6):
         ref = a['examples'][0]
         stems_ = evidence.stems(a.get('label') or a['title'].split('«')[-1].rstrip('»')) - skip
         phrase = _natural(ref['title'], stems_) or (a.get('label') or '')
-        if len(phrase.split()) < 1:
-            continue
-        out.append({'source': a['title'], 'kind': a['kind'], 'titles': _titles(phrase, 'idea'),
-                    'thumb': {'text': _thumb_text(phrase, skip), 'ref': ref['id']}, 'refs': a['examples'][:3]})
-    for r in (pk or {}).get('redo', []):
-        ref = r['refs'][0]
-        st_own = _topic_stems(r['video']['title'], skip)
-        shared = st_own & evidence.stems(ref['title']) or st_own  # el tema que comparten, no todo el título propio
-        phrase = _natural(ref['title'], shared, max_words=5) or _natural(r['video']['title'], shared, max_words=5)
         if not phrase:
             continue
-        out.append({'source': f"Rehacer «{r['video']['title']}»", 'kind': 'rehacer', 'video': r['video'],
-                    'titles': [_fit(_caps(r['video']['title'].lower(), [max(phrase.split(), key=len)]))] + _titles(phrase, 'rehacer'),
-                    'thumb': {'text': _thumb_text(phrase, skip), 'ref': ref['id']}, 'refs': r['refs'][:3]})
+        out.append({'source': a['title'], 'kind': a['kind'], 'titles': _titles(phrase, case, offset=len(out) * 2),
+                    'thumb': {'text': _thumb_text('', phrase, skip, case), 'ref': ref['id']}, 'refs': a['examples'][:3]})
+    for r in (pk or {}).get('redo', []):
+        ref, mine = r['refs'][0], r['video']['title']
+        st_own = _topic_stems(mine, skip)
+        shared = st_own & evidence.stems(ref['title']) or st_own  # el tema que comparten, no todo el título propio
+        phrase = _natural(ref['title'], shared) or _natural(mine, shared)
+        nounish = phrase and not _is_story(phrase) and len(phrase) >= 4
+        titles = _story_titles(mine, case, offset=len(out)) if _is_story(mine) else []
+        if nounish:
+            titles += _titles(phrase, case, offset=len(out) * 2, n=3 - len(titles))
+        if len(titles) < 2:
+            continue
+        out.append({'source': f"Rehacer «{case.text(_short(mine.lower(), 60))}»", 'kind': 'rehacer', 'video': r['video'],
+                    'titles': titles, 'thumb': {'text': _thumb_text(mine, phrase or mine, skip, case), 'ref': ref['id']},
+                    'refs': r['refs'][:3]})
         if len(out) >= k:
             break
     return out[:k]

@@ -376,6 +376,38 @@ class ChannelAnalysisTest(unittest.TestCase):
             shutil.rmtree(d)
 
 
+class SketchTextTest(unittest.TestCase):
+    """Bocetos: tildes, mayúsculas de nombres propios y siglas, frases naturales."""
+
+    TITLES = ["Así se VIVIÓ el Mundial de Fortnite (increíble final)", "Dejé que la IA decidiera TODO en Fortnite",
+              "Todo lo que Tenes que Saber del Nuevo Meta Competitivo", "INTENTE GANAR la FNCS con edicion simple en fortnite",
+              "Queasy gana la final del Mundial", "Mejor configuración de Fortnite para PC", "La IA juega Fortnite"]
+
+    def test_casing_and_accents(self):
+        import channel_niche as cn
+        c = cn.Casing(self.TITLES)
+        fix = lambda t: c.text(cn._short(t.lower(), 56))  # noqa: E731
+        self.assertEqual(fix(self.TITLES[1]), 'Dejé que la IA decidiera todo en Fortnite')
+        self.assertEqual(fix(self.TITLES[2]), 'Todo lo que tenés que saber del nuevo meta competitivo')
+        self.assertEqual(fix(self.TITLES[3]), 'Intenté ganar la FNCS con edición simple en Fortnite')
+        self.assertEqual(fix(self.TITLES[0]), 'Así se vivió el Mundial de Fortnite')
+
+    def test_titles_natural(self):
+        import channel_niche as cn
+        c = cn.Casing(self.TITLES)
+        story = cn._story_titles(self.TITLES[1], c)
+        self.assertTrue(all(t.startswith('Dejé que la IA decidiera todo en Fortnite') for t in story))
+        self.assertTrue(cn._is_story('Intente ganar la FNCS'))
+        self.assertFalse(cn._is_story('final del Mundial'))
+        ev = cn._titles('final del Mundial', c)
+        self.assertEqual(len(ev), 3)
+        self.assertTrue(all(t.startswith('Final del Mundial') for t in ev))
+        self.assertNotIn('ERRORES', ' '.join(ev))  # un evento no lleva fórmulas de guía
+        a, b = cn._titles('configuración para mando', c, offset=0), cn._titles('configuración para mando', c, offset=2)
+        self.assertFalse(set(a) & set(b) == set(a))  # tarjetas distintas, fórmulas distintas
+        self.assertEqual(cn._thumb_text(self.TITLES[1], '', set(), c), 'IA')
+
+
 class ChannelFetchTest(unittest.TestCase):
     def test_long_only_spanish_titles_and_approx_dates(self):
         calls = []
