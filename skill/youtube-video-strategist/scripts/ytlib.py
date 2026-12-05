@@ -171,11 +171,16 @@ def from_renderer(r):
     return item
 
 
-def innertube_search(query, hl='es', gl=None, only_videos=True):
+SEARCH_RELEVANCE = 'EgIQAQ%3D%3D'  # solo videos, por relevancia
+SEARCH_THIS_YEAR = 'EgQIBRAB'      # solo videos subidos este año, por relevancia
+SEARCH_NEWEST = 'CAISAhAB'         # solo videos, los más nuevos primero
+
+
+def innertube_search(query, hl='es', gl=None, only_videos=True, params=None):
     """Primera página de resultados de búsqueda (≈20 videos) como los ve un visitante anónimo."""
     payload = {'query': query}
-    if only_videos:
-        payload['params'] = 'EgIQAQ%3D%3D'  # filtro «Videos»
+    if params or only_videos:
+        payload['params'] = params or SEARCH_RELEVANCE  # filtro «Videos» (y orden o fecha, si se pide)
     data = innertube('search', payload, hl, gl)
     out, seen = [], set()
     for r in _walk(data, 'videoRenderer'):

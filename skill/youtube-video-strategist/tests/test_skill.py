@@ -412,6 +412,33 @@ class SketchTextTest(unittest.TestCase):
         self.assertEqual(cn._thumb_text(self.TITLES[1], '', set(), c), 'IA DECIDIERA')
 
 
+class NicheRecencyTest(unittest.TestCase):
+    """Las referencias de otros canales son recientes: el juego cambia y lo de hace años ya no sirve."""
+
+    def test_only_recent_niche_videos(self):
+        import channel_niche as cn
+        d = tempfile.mkdtemp()
+        try:
+            make_channel_fixture(d)
+            make_niche_fixture(d)
+            niche = ytlib.load_json(os.path.join(d, 'niche.json'))
+            own = ytlib.load_json(os.path.join(d, 'channel.json'))['videos']
+            old = dict(niche['videos'][1], id='old00000001', views=5_000_000,
+                       published_at=(dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=3 * 365)).isoformat())
+            niche['videos'].append(old)
+            items = cn.niche_items(niche, own)
+            self.assertNotIn('old00000001', [x['id'] for x in items])
+            self.assertTrue(all(x['age_days'] <= cn.RECENT_DAYS and x['window'] == cn.RECENT_DAYS for x in items))
+            # con muy pocos videos recientes se amplía a un año, nunca más
+            for x in niche['videos'][:-1]:
+                x['published_at'] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=200)).isoformat()
+            items = cn.niche_items(niche, own)
+            self.assertTrue(items)
+            self.assertTrue(all(x['window'] == 365 and x['age_days'] <= 365 for x in items))
+        finally:
+            shutil.rmtree(d)
+
+
 class ChannelFetchTest(unittest.TestCase):
     def test_long_only_spanish_titles_and_approx_dates(self):
         calls = []

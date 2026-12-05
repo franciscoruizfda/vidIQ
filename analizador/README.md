@@ -40,6 +40,8 @@ plegado en «Por qué».
   funcionan y se parecen a las de tus éxitos.
   La sección «Packaging de referencia» muestra títulos y miniaturas de otros canales del tema como ideas para próximos
   videos, propone referencias para rehacer los videos que rindieron menos y lista los canales de referencia.
+  Solo se usan videos de otros canales publicados en los últimos 4 meses (`LUPA_NICHE_DAYS` cambia el plazo; si hay
+  muy pocos, se amplía a un año).
   Cada acción tiene «Ver el detalle»: por qué funciona, la comparación de los videos que lo hacen frente a los que no
   (en el canal y en otros canales), cómo aplicarlo, tus últimos videos que no lo hacen y ejemplos de otros canales.
   «Bocetos de títulos y miniaturas» propone tres títulos y un esbozo de miniatura en HTML para cada idea y para cada

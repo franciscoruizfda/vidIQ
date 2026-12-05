@@ -28,6 +28,9 @@ import ytlib  # noqa: E402
 
 THUMB_KEYS = ('brightness', 'contrast_small', 'saturation', 'colorfulness', 'edge_density', 'corner_busy')
 TDIR = 'niche_thumbs'
+# solo videos de otros canales publicados hace poco: el juego o el tema cambian y lo viejo ya no sirve de referencia
+RECENT_DAYS = int(os.environ.get('LUPA_NICHE_DAYS') or 120)
+MIN_RECENT = 15  # con menos de esto, se amplía a un año para no quedarse sin referencias
 
 # acción concreta para cada regla de evidence.rules (qué hacer, área)
 RULE_ACTION = {
@@ -167,13 +170,16 @@ def collect(out, meta, videos, lang=None, region=None, include_shorts=False, max
     own = meta.get('id')
     found, errors = {}, []
 
-    def search(q):
+    def search(job):
+        q, params = job
         try:
-            return q, ytlib.innertube_search(q, lang or ytlib.META_LANG, region)[0], None
+            return q, ytlib.innertube_search(q, lang or ytlib.META_LANG, region, params=params)[0], None
         except ytlib.FetchError as exc:
             return q, [], str(exc)
-    with cf.ThreadPoolExecutor(6) as pool:
-        for q, items, err in pool.map(search, qs):
+    # cada búsqueda tres veces: por relevancia, lo relevante de este año y lo más nuevo (para tener videos recientes)
+    jobs = [(q, p) for q in qs for p in (ytlib.SEARCH_RELEVANCE, ytlib.SEARCH_THIS_YEAR, ytlib.SEARCH_NEWEST)]
+    with cf.ThreadPoolExecutor(8) as pool:
+        for q, items, err in pool.map(search, jobs):
             if err:
                 errors.append(f'{q}: {err}')
             for x in items:
@@ -181,11 +187,13 @@ def collect(out, meta, videos, lang=None, region=None, include_shorts=False, max
                     continue
                 if not include_shorts and x.get('duration_s') is not None and x['duration_s'] <= 180:
                     continue
-                found.setdefault(x['id'], dict(x, queries=[]))['queries'].append(q)
+                qq = found.setdefault(x['id'], dict(x, queries=[]))['queries']
+                if q not in qq:
+                    qq.append(q)
     items = list(found.values())
     tdir = os.path.join(out, TDIR)
     os.makedirs(tdir, exist_ok=True)
-    ranked = sorted(items, key=lambda x: -(x.get('views') or 0))[:max_thumbs]
+    ranked = sorted(items, key=lambda x: (not _recent(x, RECENT_DAYS), -(x.get('views') or 0)))[:max_thumbs]
     metrics = {}
     with cf.ThreadPoolExecutor(8) as pool:
         for x, m in zip(ranked, pool.map(lambda x: _thumb(x, tdir), ranked)):
@@ -197,7 +205,17 @@ def collect(out, meta, videos, lang=None, region=None, include_shorts=False, max
     return data
 
 
-def niche_items(niche, channel_videos):
+def _age_days(x):
+    pub = ytlib.parse_date(x.get('published_at'))
+    return max((ytlib.now_utc() - pub).total_seconds() / 86400, 0.5) if pub else None
+
+
+def _recent(x, days):
+    age = _age_days(x)
+    return age is not None and age <= days
+
+
+def niche_items(niche, channel_videos, days=None):
     """Videos de otros canales del tema con 'perf' (vistas/día frente a la mediana del grupo)."""
     anchor = anchor_stems(channel_videos)
     dom = {d[1] for d in dominants(channel_videos)}
@@ -216,6 +234,13 @@ def niche_items(niche, channel_videos):
         if age is None or age < 3:
             continue
         out.append(dict(x, vpd=x['views'] / age, age_days=round(age), source='otro canal', thumb=tm.get(x['id'])))
+    # solo lo reciente (por defecto, los últimos 4 meses); si casi no hay, se amplía a un año
+    days = days or RECENT_DAYS
+    recent = [x for x in out if x['age_days'] <= days]
+    if len(recent) < MIN_RECENT and days < 365:
+        days = 365
+        recent = [x for x in out if x['age_days'] <= days]
+    out = [dict(x, window=days) for x in recent]
     base = median([x['vpd'] for x in out])
     for x in out:
         x['perf'] = round(x['vpd'] / base, 2) if base else None

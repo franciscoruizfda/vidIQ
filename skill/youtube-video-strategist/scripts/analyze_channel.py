@@ -298,7 +298,8 @@ def build(folder):
         niche = ytlib.load_json(npath)
         others = channel_niche.niche_items(niche, main)
         chans = {x.get('channel_title') for x in others if x.get('channel_title')}
-        m['niche'] = {'n': len(others), 'n_channels': len(chans), 'queries': niche.get('queries', [])}
+        m['niche'] = {'n': len(others), 'n_channels': len(chans), 'queries': niche.get('queries', []),
+                      'days': others[0]['window'] if others else channel_niche.RECENT_DAYS}
         for ev in patterns:
             nev = evidence.evaluate(ev['rule'], others, None)
             if nev and nev.get('ratio'):

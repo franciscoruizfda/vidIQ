@@ -91,24 +91,27 @@ function bigRec(x, i, id) {
       <div class="exstrip">${(x.proof.examples || []).slice(0, 3).map(e => miniEx(e, exThumb)).join('')}</div>` : ''}${whyBlock(x)}</div>`;
 }
 
+// antigüedad de un video: «hace 12 días», «hace 3 meses»
+const agoDays = d => d == null ? '' : d < 1 ? 'hoy' : d < 2 ? 'ayer' : d < 45 ? `hace ${Math.round(d)} días` : d < 365 ? `hace ${Math.round(d / 30)} meses` : `hace ${Math.round(d / 365)} años`;
+const windowLabel = days => !days ? '' : days <= 31 ? 'del último mes' : days < 365 ? `de los últimos ${Math.round(days / 30)} meses` : 'del último año';
 const xfmt = r => r == null ? '–' : num(Math.round(r * 10) / 10) + '×';
 // miniatura de ejemplo con su rendimiento y canal
 const miniEx = (e, thumb) => `<a class="mx" href="${esc(e.url)}" target="_blank" rel="noreferrer" title="${esc(e.title)}">
   <span class="mximg"><img src="${thumb(e.id)}" alt="" loading="lazy"><span class="xbadge good">${xfmt(e.perf)}</span></span>
-  <small>${esc(e.channel || (e.source === 'tu canal' ? 'Tu canal' : ''))}</small></a>`;
+  <small>${esc(e.channel || (e.source === 'tu canal' ? 'Tu canal' : ''))}${e.age_days != null && e.source !== 'tu canal' ? ' · ' + agoDays(e.age_days) : ''}</small></a>`;
 
 // packaging de referencia: cómo titulan y hacen miniaturas otros canales del tema
 function pkCard(x, th, mine) {
   return `<a class="pk${mine ? ' mine' : ''}" href="${esc(x.url)}" target="_blank" rel="noreferrer">
     <span class="mximg"><img src="${th(x.id)}" alt="" loading="lazy"><span class="xbadge ${x.perf >= 1 ? 'good' : 'bad'}">${xfmt(x.perf)}</span>${x.duration ? `<span class="dur">${esc(x.duration)}</span>` : ''}</span>
-    <b>${esc(x.title)}</b><small>${mine ? 'Tu video' : esc(x.channel || '')}${x.views != null ? ' · ' + compact(x.views) + ' vistas' : ''}</small>
+    <b>${esc(x.title)}</b><small>${mine ? 'Tu video' : esc(x.channel || '')}${x.views != null ? ' · ' + compact(x.views) + ' vistas' : ''}${x.age_days != null ? ' · ' + agoDays(x.age_days) : ''}</small>
     ${x.done ? `<span class="pill na">ya tenés uno parecido</span>` : ''}</a>`;
 }
 
 function packagingSection(m, th) {
   const pk = m.packaging || {}, chans = m.reference_channels || [];
   if (!(pk.ideas || []).length && !(pk.redo || []).length && !chans.length) return '';
-  return `<h2 class="sec">${ic('image')} Packaging de referencia <small>títulos y miniaturas de otros canales de tu tema que funcionan</small></h2>
+  return `<h2 class="sec">${ic('image')} Packaging de referencia <small>títulos y miniaturas de otros canales de tu tema que funcionan${(m.niche || {}).days ? ', publicados ' + windowLabel(m.niche.days).replace(/^de /, 'en ').replace(/^del /, 'en el ') : ''}</small></h2>
     ${(pk.ideas || []).length ? `<div class="card"><h3 class="sub">${ic('spark')} Ideas para tus próximos videos</h3>
       <div class="pkgrid">${pk.ideas.map(x => pkCard(x, th)).join('')}</div></div>` : ''}
     ${(pk.redo || []).length ? `<div class="card"><h3 class="sub">${ic('refresh')} Para rehacer tus videos <small>los tuyos que rindieron menos, junto a versiones del mismo tema que funcionan</small></h3>
@@ -969,7 +972,7 @@ async function channelReport(crid) {
     ${pct != null ? kpi(pct >= 0 ? 'up' : 'down', (pct > 0 ? '+' : '') + pct + '%', 'vistas recientes vs anteriores', pct >= 10 ? 'good' : pct <= -10 ? 'bad' : '') : ''}
     ${m.views_per_sub != null ? kpi('users', num(m.views_per_sub), 'vistas por suscriptor') : ''}
   </div>
-  ${acts.length ? `<h2 class="sec">${ic('target')} Hacé esto primero <small>× = cuántas veces más vistas tienen los videos que lo hacen${nm.n_channels ? ` · comparado con ${nm.n} videos de ${nm.n_channels} canales del tema` : ''}</small></h2>
+  ${acts.length ? `<h2 class="sec">${ic('target')} Hacé esto primero <small>× = cuántas veces más vistas tienen los videos que lo hacen${nm.n_channels ? ` · comparado con ${nm.n} videos de ${nm.n_channels} canales del tema${nm.days ? ', ' + windowLabel(nm.days) : ''}` : ''}</small></h2>
     <div class="bigrecs">${acts.map((a, i) => actionCard(a, i, th)).join('')}</div>`
     : recs.length ? `<h2 class="sec">${ic('target')} Hacé esto primero</h2><div class="bigrecs">${recs.slice(0, 3).map((x, i) => bigRec(x, i)).join('')}</div>` : ''}
   ${acts.length && recs.length ? `<details class="card fold"><summary><h2 class="sec2">${ic('alert')} Señales del canal (${recs.length})</h2></summary><ol class="recs">${recs.map(recItem).join('')}</ol></details>`
@@ -990,10 +993,10 @@ async function channelReport(crid) {
     <div class="card"><div class="vs">${TP_ROWS.filter(([k]) => tp[k]).map(([k, l, icn]) => { const a = tp[k].top, b = tp[k].bottom, mx = Math.max(a, b) || 1;
       return `<div class="vsrow">${ic(icn)}<span>${l}</span><div class="vsbars"><div class="bar"><i class="good" data-w="${a / mx * 100}"></i></div><div class="bar"><i class="low" data-w="${b / mx * 100}"></i></div></div><b>${num(a)}<small class="muted"> vs ${num(b)}</small></b></div>`; }).join('')}</div>
       <div class="legend"><span class="sw good"></span>éxitos <span class="sw low"></span>los que menos rinden</div></div></div>` : ''}
-  ${(m.look_alikes || []).length ? `<h2 class="sec">${ic('spark')} Miniaturas que funcionan en tu tema <small>de otros canales, con estética parecida a tus éxitos</small></h2>
+  ${(m.look_alikes || []).length ? `<h2 class="sec">${ic('spark')} Miniaturas que funcionan en tu tema <small>de otros canales, con estética parecida a tus éxitos${nm.days ? ' · videos ' + windowLabel(nm.days) : ''}</small></h2>
     <div class="hits">${m.look_alikes.map(x => `<div class="hit"><a href="${esc(x.url)}" target="_blank" rel="noreferrer" class="himg"><img src="${th(x.id)}" alt="" loading="lazy">
       <span class="xbadge good">${xfmt(x.perf)}</span>${x.duration ? `<span class="dur">${esc(x.duration)}</span>` : ''}</a>
-      <b>${esc(x.title)}</b><small class="muted">${ic('tv')} ${esc(x.channel || '')} · ${ic('eye')} ${compact(x.views)}</small></div>`).join('')}</div>` : ''}
+      <b>${esc(x.title)}</b><small class="muted">${esc(x.channel || '')} · ${compact(x.views)} vistas · ${agoDays(x.age_days)}</small></div>`).join('')}</div>` : ''}
   ${(m.bottom || []).length ? `<details class="card fold"><summary><h2 class="sec2">${ic('down')} Los que menos rindieron (${m.bottom.length})</h2></summary><div class="hits">${m.bottom.map(x => vcard(x, 'bad')).join('')}</div></details>` : ''}
   ${(r.observations || []).length ? `<details class="card fold"><summary><h2 class="sec2">${ic('info')} Para verificar (${r.observations.length})</h2></summary><ol class="recs">${r.observations.map(recItem).join('')}</ol></details>` : ''}`);
   $app.querySelectorAll('[data-an]').forEach(b => b.onclick = async () => {
