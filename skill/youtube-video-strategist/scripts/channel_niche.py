@@ -92,6 +92,26 @@ def queries(videos, limit=8):
     return list(dict.fromkeys(q for q in qs if q))[:limit]
 
 
+def redo_queries(videos, k=5):
+    """Búsquedas con los títulos de los videos propios que rindieron menos: referencias específicas para rehacerlos."""
+    weak = sorted([v for v in videos if v.get('perf') is not None and v['perf'] < 1 and (v.get('age_days') or 99) >= 7],
+                  key=lambda v: (v['perf'], v['id']))
+    dom = dominants(videos)
+    qs = []
+    for v in weak:
+        ws = tk.content_words(_clean(v.get('title')))[:6]
+        if len(ws) < 2:
+            continue
+        q = ' '.join(ws)
+        if dom and not ({d[1] for d in dom} & evidence.stems(q)):
+            q += ' ' + dom[0][0]
+        if q not in qs:
+            qs.append(q)
+        if len(qs) >= k:
+            break
+    return qs
+
+
 def _thumb(item, tdir):
     p = os.path.join(tdir, f"{item['id']}.jpg")
     try:
@@ -110,6 +130,7 @@ def _thumb(item, tdir):
 def collect(out, meta, videos, lang=None, region=None, include_shorts=False, max_thumbs=140):
     """Busca videos de otros canales del mismo tema. Escribe niche.json y niche_thumbs/."""
     qs = queries(videos)
+    qs += [q for q in redo_queries(videos) if q not in qs]
     own = meta.get('id')
     found, errors = {}, []
 
@@ -118,7 +139,7 @@ def collect(out, meta, videos, lang=None, region=None, include_shorts=False, max
             return q, ytlib.innertube_search(q, lang or ytlib.META_LANG, region)[0], None
         except ytlib.FetchError as exc:
             return q, [], str(exc)
-    with cf.ThreadPoolExecutor(4) as pool:
+    with cf.ThreadPoolExecutor(6) as pool:
         for q, items, err in pool.map(search, qs):
             if err:
                 errors.append(f'{q}: {err}')
@@ -408,20 +429,24 @@ def packaging(own, others, k_ideas=12, k_redo=5):
             break
     ideas.sort(key=lambda i: i['done'])  # primero las que el canal todavía no hizo
     # rehacer: videos propios que rindieron por debajo de lo normal, con versiones del mismo tema que funcionan
-    redo, done_t = [], set()
+    redo, done_t, used = [], set(), set()
     weak = sorted([v for v in own if v.get('perf') is not None and v['perf'] < 1], key=lambda v: (v['perf'], v['id']))
     for v, st_ in [(v, _topic_stems(v.get('title'), skip)) for v in weak]:
         if tk.norm(v.get('title')) in done_t:
             continue
         done_t.add(tk.norm(v.get('title')))
-        refs = sorted(((_sim(st_, _topic_stems(x.get('title'), skip)), x) for x in others if x['perf'] >= 1.2),
-                      key=lambda t: (-t[0], -t[1]['perf'], t[1]['id']))
-        picked, titles = [], set()
+        # parecido al video, que rinda, y variado: un video por canal y sin repetir los ya usados si hay alternativas
+        refs = sorted(((_sim(st_, _topic_stems(x.get('title'), skip)) - (0.12 if x['id'] in used else 0), x)
+                       for x in others if x['perf'] >= 1.5), key=lambda t: (-t[0], -t[1]['perf'], t[1]['id']))
+        picked, titles, chans = [], set(), set()
         for sim, x in refs:
-            if sim < 0.15 or tk.norm(x.get('title')) in titles:
+            c = x.get('channel_title') or x['id']
+            if sim < 0.12 or tk.norm(x.get('title')) in titles or c in chans:
                 continue
             titles.add(tk.norm(x.get('title')))
-            picked.append(dict(_ex(x), similarity=round(sim, 2)))
+            chans.add(c)
+            used.add(x['id'])
+            picked.append(dict(_ex(x), similarity=round(max(sim, 0), 2)))
             if len(picked) >= 3:
                 break
         refs = picked

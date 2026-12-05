@@ -324,6 +324,7 @@ class ChannelAnalysisTest(unittest.TestCase):
             for r in pk['redo']:
                 self.assertLess(r['video']['perf'], 1)
                 self.assertTrue(all(x['perf'] >= 1.2 and x['channel'].startswith('Otro canal') for x in r['refs']))
+                self.assertEqual(len({x['channel'] for x in r['refs']}), len(r['refs']))
             self.assertTrue(res['metrics']['reference_channels'])
         finally:
             shutil.rmtree(d)
