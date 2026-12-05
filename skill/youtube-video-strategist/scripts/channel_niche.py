@@ -60,6 +60,16 @@ def anchor_stems(videos, k=12):
     return {s for s, _ in sorted(cnt.items(), key=lambda kv: -kv[1])[:k]}
 
 
+def dominants(videos, share=0.4):
+    """Palabras que aparecen en buena parte de los títulos del canal (p. ej. el juego): [(palabra, raíz)], la más común primero."""
+    cnt, n = {}, 0
+    for v in videos:
+        n += 1
+        for w in set(tk.content_words(_clean(v.get('title')))):
+            cnt[w] = cnt.get(w, 0) + 1
+    return [(w, tk.stem(tk.strip_accents(w))) for w, c in sorted(cnt.items(), key=lambda kv: -kv[1]) if n and c >= share * n][:3]
+
+
 def queries(videos, limit=5):
     """Búsquedas del tema: títulos de los mayores éxitos (recortados) y frases frecuentes de los éxitos."""
     ranked = sorted([v for v in videos if v.get('perf') is not None], key=lambda v: -v['perf'])
@@ -69,14 +79,15 @@ def queries(videos, limit=5):
         if len(ws) >= 2:
             qs.append(' '.join(ws))
     top_t = [v.get('title') or '' for v in ranked[:max(6, len(ranked) // 3)]]
-    common = tk.top_phrases([_clean(t) for t in [v.get('title') or '' for v in videos]], limit=1, min_count=2)
-    anchor = common[0][0] if common and len(common[0][0].split()) == 1 else ''
+    dom = dominants(videos)
     for p, _ in tk.top_phrases([_clean(t) for t in top_t], limit=12, min_count=2):
         if len(p.split()) < 2 or any(p in q for q in qs):
             continue
-        qs.append(f'{p} {anchor}'.strip() if anchor and anchor not in p else p)
+        qs.append(p)
         if len(qs) >= limit:
             break
+    if dom:  # sin la palabra del tema (p. ej. el juego) la búsqueda trae videos de otra cosa
+        qs = [q if {d[1] for d in dom} & evidence.stems(q) else f'{q} {dom[0][0]}' for q in qs]
     return list(dict.fromkeys(q for q in qs if q))[:limit]
 
 
@@ -134,13 +145,17 @@ def collect(out, meta, videos, lang=None, region=None, include_shorts=False, max
 def niche_items(niche, channel_videos):
     """Videos de otros canales del tema con 'perf' (vistas/día frente a la mediana del grupo)."""
     anchor = anchor_stems(channel_videos)
+    dom = {d[1] for d in dominants(channel_videos)}
     tm = niche.get('thumb_metrics') or {}
     out = []
     for x in niche.get('videos') or []:
         if x.get('views') is None:
             continue
-        if anchor and not (evidence.stems(x.get('title')) & anchor):
-            continue  # la búsqueda trae ruido: debe compartir alguna palabra con el tema del canal
+        st_ = evidence.stems(x.get('title'))
+        if dom and not (dom & st_) and len(st_ & anchor) < 2:
+            continue  # la búsqueda trae ruido: debe nombrar el tema principal del canal o compartir varias palabras
+        if anchor and not (st_ & anchor):
+            continue
         pub = ytlib.parse_date(x.get('published_at'))
         age = max((ytlib.now_utc() - pub).total_seconds() / 86400, 0.5) if pub else None
         if age is None or age < 3:
@@ -234,24 +249,8 @@ def actions(own, others, m, recent_n=10):
                      'score': round(sup * 0.9, 3)})
 
     # ---- temas que funcionan en otros canales y el canal no tocó
-    stars = [x for x in others if x['perf'] >= 1.5]
-    own_text = ' '.join(tk.norm(_clean(v.get('title'))) for v in own)
-    for phrase, c in tk.top_phrases([_clean(x.get('title')) for x in stars], limit=20, min_count=2):
-        if phrase in common_niche or len(phrase.split()) < 2 or tk.norm(phrase) in own_text:
-            continue
-        r_n, n_n = _phrase_ratio(others, phrase)
-        if not r_n or r_n < 1.4:
-            continue
-        ex_n = sorted([x for x in others if _has(x.get('title'), phrase)], key=lambda x: -x['perf'])[:4]
-        chans = {x.get('channel_title') for x in ex_n if x.get('channel_title')}
-        if len(chans) < 2:
-            continue  # que no sea el éxito de un solo canal
-        acts.append({'id': 'nuevo:' + phrase, 'kind': 'tema nuevo', 'area': 'tema', 'title': f'Probá un video sobre «{phrase}»',
-                     'why': f'Funciona en {len(chans)} canales de tu tema y vos todavía no lo hiciste.',
-                     'own': None, 'niche': {'ratio': r_n, 'verdict': 'apoya', 'n': len(others), 'n_yes': n_n},
-                     'examples': [_ex(x) for x in ex_n], 'own_examples': [], 'score': round(math.log(r_n) * 0.8, 3)})
-        if sum(1 for a in acts if a['kind'] == 'tema nuevo') >= 2:
-            break
+    for idea in new_topics(own, others, common_niche)[:2]:
+        acts.append(idea)
 
     # ---- duración
     def bucket(sec):
@@ -293,6 +292,64 @@ def actions(own, others, m, recent_n=10):
         per[a['area']] = per.get(a['area'], 0) + 1
         out.append(a)
     return out[:6]
+
+
+def _idea_label(vids, skip):
+    """Nombre de una idea: palabras del mejor título que se repiten en al menos la mitad de los videos del grupo."""
+    count = {}
+    for x in vids:
+        for s_ in evidence.stems(x.get('title')):
+            count[s_] = count.get(s_, 0) + 1
+    best = max(vids, key=lambda x: x['perf'])
+    words = []
+    for w in tk.content_words(_clean(best.get('title'))):
+        s_ = tk.stem(tk.strip_accents(w))
+        if s_ in skip or count.get(s_, 0) < max(2, len(vids) / 2) or w in words:
+            continue
+        words.append(w)
+    return ' '.join(words[:6])
+
+
+def new_topics(own, others, common=()):
+    """Ideas que rinden en varios canales del nicho y el canal no hizo, como acciones."""
+    skip = {d[1] for d in dominants(own)} | {d[1] for d in dominants(others)}
+    stars = [x for x in others if x['perf'] >= 1.5]
+    cands = []
+    for phrase, _ in tk.top_phrases([_clean(x.get('title')) for x in stars], limit=30, min_count=2):
+        if phrase in common or len(phrase.split()) < 2:
+            continue
+        ids = {x['id'] for x in others if _has(x.get('title'), phrase)}
+        if len(ids) >= 2:
+            cands.append(ids)
+    clusters = []
+    for ids in sorted(cands, key=len, reverse=True):
+        for cl in clusters:
+            if len(cl & ids) >= 0.5 * min(len(cl), len(ids)):
+                cl |= ids
+                break
+        else:
+            clusters.append(set(ids))
+    own_stems = [evidence.stems(v.get('title')) for v in own]
+    out = []
+    for cl in clusters:
+        vids = [x for x in others if x['id'] in cl]
+        rest = [x['perf'] for x in others if x['id'] not in cl]
+        if len(vids) < 3 or len(rest) < 3:
+            continue
+        r = median([x['perf'] for x in vids]) / (median(rest) or 1)
+        chans = {x.get('channel_title') for x in vids if x.get('channel_title')}
+        label = _idea_label(vids, skip)
+        if r < 1.4 or len(chans) < 2 or len(label.split()) < 2:
+            continue
+        ls = evidence.stems(label)
+        if any(len(ls & o) >= 0.7 * len(ls) for o in own_stems):
+            continue  # el canal ya hizo un video así
+        ex = sorted(vids, key=lambda x: -x['perf'])[:4]
+        out.append({'id': 'nuevo:' + label, 'kind': 'tema nuevo', 'area': 'tema', 'title': f'Probá un video sobre «{label}»',
+                    'why': f'Funciona en {len(chans)} canales de tu tema y vos todavía no lo hiciste.',
+                    'own': None, 'niche': {'ratio': round(r, 2), 'verdict': 'apoya', 'n': len(others), 'n_yes': len(vids)},
+                    'examples': [_ex(x) for x in ex], 'own_examples': [], 'score': round(math.log(r) * 0.8, 3)})
+    return sorted(out, key=lambda a: -a['score'])
 
 
 def look_alikes(own_top, others, k=8):
