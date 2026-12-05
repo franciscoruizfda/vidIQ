@@ -298,6 +298,38 @@ class SkillTest(unittest.TestCase):
         same = compare_variants.compare(self.dir, [{'title': 'Pan casero sin amasar'}, {'title': 'Pan casero sin amasar!'}])
         self.assertTrue(same['notes'])
 
+    def test_owner_analytics(self):
+        self.write('video.json', video())
+        self.write('transcript.json', {'meta': {'kind': 'test'}, 'segments': ytlib.parse_transcript(VTT)})
+        # 480 s: cae fuerte al inicio y otra vez cerca de 2:00
+        curve = [(0.0, 1.0), (0.02, 0.8), (0.04, 0.55), (0.06, 0.5), (0.1, 0.48), (0.2, 0.46), (0.25, 0.45),
+                 (0.26, 0.36), (0.5, 0.33), (0.75, 0.3), (0.9, 0.2), (1.0, 0.1)]
+        self.write('owner_analytics.json', {
+            'channel_id': 'UCxxxxxxxxxxxxxxxxxxxxxx', 'period': {'start': '2026-11-01', 'end': '2026-12-01'},
+            'video': {'views': 30000, 'averageViewPercentage': 28.0, 'averageViewDuration': 134, 'estimatedMinutesWatched': 67000},
+            'channel_baseline': {'n': 20, 'label': 'últimos 12 meses', 'averageViewPercentage': 41.0},
+            'retention': [{'ratio': r, 'watch': w, 'relative': 0.3} for r, w in curve],
+            'traffic': [{'source': 'YT_SEARCH', 'views': 18000}, {'source': 'RELATED_VIDEO', 'views': 9000},
+                        {'source': 'BROWSE', 'views': 3000}],
+            'search_terms': [{'term': 'pan casero sin amasar', 'views': 5000}, {'term': 'pan en olla de hierro', 'views': 900}]})
+        res = analyze_video.build(self.dir)
+        P = res['sections']['privado']
+        m = P['metrics']
+        self.assertEqual(m['kept_30s'], 0.499)
+        self.assertEqual(m['avp_vs_channel'], 0.68)
+        self.assertEqual(m['traffic'][0]['label'], 'Búsqueda de YouTube')
+        msgs = ' '.join(f['msg'] for f in P['flags'])
+        self.assertIn('primeros 30 s se va el 50%', msgs)
+        self.assertIn('28.0% frente a 41.0%', msgs)
+        self.assertIn('«pan en olla de hierro»', msgs)
+        self.assertNotIn('«pan casero sin amasar»', msgs)
+        self.assertIn('Retención relativa 0.3', msgs)
+        worst = next(d for d in m['drops'] if d['at'] == '2:00')
+        self.assertIn('caída más fuerte después del inicio es en 2:00', msgs)
+        self.assertIn('doce horas', worst['text'])
+        self.assertIn('analytics', res['access'])
+        self.assertIn('## Datos del propietario', analyze_video.render(res))
+
 
 if __name__ == '__main__':
     unittest.main()

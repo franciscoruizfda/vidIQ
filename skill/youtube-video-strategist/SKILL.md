@@ -71,6 +71,8 @@ Produce `analysis.json` (todas las cifras), `report.md` (informe base con tabler
 
 Con competencia o videos del canal, cada recomendación que se puede medir trae `evidence_data`: cuántos videos comparables siguen el consejo, su mediana de rendimiento (vistas por día si hay fechas) frente a los que no, y los 3 mejores ejemplos con enlace. `analysis.json → evidence` agrega `patterns` (rasgos que más separan a los mejores de la muestra) y `winners` (videos similares que funcionaron, por vistas por suscriptor cuando se puede). Usalos para justificar cada consejo con ejemplos concretos; si la muestra contradice una regla general, decilo. Es correlación en una muestra chica (el tema, el canal y el momento pesan más), no causa. `search_videos.py --enrich N` (por defecto 15) completa fechas y suscriptores que la búsqueda plana no trae.
 
+**Datos del propietario** (opcional): si en la carpeta hay `owner_analytics.json` (lo genera Lupa al iniciar sesión con Google: totales, curva de retención de 100 puntos, fuentes de tráfico, términos de búsqueda y videos que lo sugieren), `analyze_video.py` agrega la sección «privado»: retención a 30 s y 60 s, caídas fuertes con lo que se dice en ese momento, retención relativa, % visto frente a la mediana del canal y términos de búsqueda que el título no usa. Son datos medidos: pesan más que cualquier heurística de la transcripción.
+
 **Variantes A/B/C** (si el video tiene una prueba «Probar y comparar» o el usuario duda entre opciones)
 ```bash
 python3 scripts/compare_variants.py analisis/ID --title "" --title "Variante B" --title "Variante C" [--thumb a.jpg --thumb b.jpg --thumb c.jpg]

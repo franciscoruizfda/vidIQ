@@ -32,8 +32,8 @@ def log(*args):
 
 # ---------------------------------------------------------------- red
 
-def http_get(url, timeout=30, raw=False):
-    req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept-Language': 'es,en;q=0.8'})
+def http_get(url, timeout=30, raw=False, headers=None):
+    req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept-Language': 'es,en;q=0.8', **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read()
@@ -44,20 +44,48 @@ def http_get(url, timeout=30, raw=False):
     return body if raw else body.decode('utf-8', 'replace')
 
 
-def http_json(url, timeout=30):
-    return json.loads(http_get(url, timeout))
+def http_json(url, timeout=30, headers=None):
+    return json.loads(http_get(url, timeout, headers=headers))
 
 
 def api_key():
     return os.environ.get('YOUTUBE_API_KEY', '').strip() or None
 
 
+_BEARER = None
+
+
+def set_bearer(fn):
+    """fn() → token OAuth de una cuenta con sesión iniciada (o None). Con sesión, la Data API se usa
+    con ese token: funciona sin API key y además ve los videos privados u ocultos del propio canal."""
+    global _BEARER
+    _BEARER = fn
+
+
+def _bearer():
+    if not _BEARER:
+        return None
+    try:
+        return _BEARER()
+    except Exception as exc:  # sesión vencida: seguir con la API key o yt-dlp
+        log(f'Sesión de Google no disponible: {exc}')
+        return None
+
+
+def api_available():
+    return bool(api_key() or _bearer())
+
+
 def api(endpoint, **params):
-    key = api_key()
-    if not key:
-        raise FetchError('Falta YOUTUBE_API_KEY')
-    params['key'] = key
-    return http_json(API + endpoint + '?' + urllib.parse.urlencode(params))
+    token, headers = _bearer(), None
+    if token:
+        headers = {'Authorization': 'Bearer ' + token}
+    else:
+        key = api_key()
+        if not key:
+            raise FetchError('Falta YOUTUBE_API_KEY')
+        params['key'] = key
+    return http_json(API + endpoint + '?' + urllib.parse.urlencode(params), headers=headers)
 
 
 # ---------------------------------------------------------------- identificadores
@@ -259,7 +287,7 @@ def fetch_video(text):
     vid = video_id(text)
     errors = []
     item = None
-    if api_key():
+    if api_available():
         try:
             data = api('videos', part='snippet,contentDetails,statistics,status,topicDetails', id=vid)
             if not data.get('items'):
@@ -464,7 +492,7 @@ def api_videos(ids):
 
 def fetch_channel_videos(ref, limit=50, include_shorts=False):
     kind, value = channel_ref(ref)
-    if api_key():
+    if api_available():
         params = {'part': 'snippet,contentDetails,statistics'}
         if kind == 'id':
             params['id'] = value
@@ -512,7 +540,7 @@ def fetch_channel_videos(ref, limit=50, include_shorts=False):
 
 
 def search_videos(query, limit=20, region=None, lang=None, order='relevance'):
-    if api_key():
+    if api_available():
         params = {'part': 'snippet', 'type': 'video', 'q': query, 'maxResults': min(limit, 50), 'order': order}
         if region:
             params['regionCode'] = region

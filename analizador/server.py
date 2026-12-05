@@ -24,6 +24,8 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import google_auth
+
 ROOT = Path(__file__).resolve().parent
 SCRIPTS = ROOT.parent / 'skill' / 'youtube-video-strategist' / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
@@ -54,6 +56,10 @@ class Lupa:
         self.jobs = {}
         self.lock = threading.Lock()
         self.busy = threading.Semaphore(1)  # un análisis a la vez: menos riesgo de bloqueos de YouTube
+        self.google = google_auth.Google(self.data)
+        self.oauth_message = None
+        # con sesión de Google, la Data API usa ese token (también ve los videos privados del propio canal)
+        ytlib.set_bearer(self.google.any_token)
         key = self.config().get('youtube_api_key')
         if key and not os.environ.get('YOUTUBE_API_KEY'):
             os.environ['YOUTUBE_API_KEY'] = key
@@ -78,6 +84,34 @@ class Lupa:
                 'api_key_source': 'variable de entorno' if os.environ.get('YOUTUBE_API_KEY') and
                 not self.config().get('youtube_api_key') else ('configuración' if self.config().get('youtube_api_key') else None)}
 
+    def google_status(self):
+        st = self.google.status()
+        st['message'], self.oauth_message = self.oauth_message, None
+        return st
+
+    def owner_data(self, path, cid=None):
+        """Guarda owner_analytics.json si el video es de un canal con sesión iniciada. Devuelve el canal o None."""
+        v = ytlib.load_json(str(path / 'video.json'))
+        cid = cid or v.get('channel_id')
+        if not cid or cid not in self.google.channel_ids():
+            return None
+        rep = self.google.owner_report(cid, v['id'], v.get('published_at'))
+        if not rep.get('video') and not rep.get('retention'):
+            raise google_auth.GoogleError('; '.join(rep['errors']) or 'YouTube Analytics no devolvió datos para este video.')
+        ytlib.save_json(str(path / 'owner_analytics.json'), rep)
+        return rep
+
+    def refresh_owner(self, rid):
+        path = self.folder(rid)
+        try:
+            rep = self.owner_data(path)
+        except google_auth.GoogleError as exc:
+            raise AppError(str(exc)) from None
+        if not rep:
+            raise AppError('Este video no es de un canal con sesión iniciada en Lupa.')
+        res = json.loads((path / 'analysis.json').read_text(encoding='utf-8'))
+        return self.reanalyze(rid, res.get('keyword') if res.get('keyword_source') == 'usuario' else None, res.get('goal') or 'ambos')
+
     def set_key(self, key):
         key = (key or '').strip()
         cfg = self.config()
@@ -93,10 +127,16 @@ class Lupa:
 
     # ------------------------------------------------------------ informes
     def new_folder(self, vid):
-        rid = f"{vid}-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}"
-        path = self.reports / rid
-        path.mkdir(parents=True, exist_ok=False)
-        return rid, path
+        when = dt.datetime.now()
+        for _ in range(120):  # dos análisis del mismo video en el mismo segundo: correr el sello
+            rid = f"{vid}-{when.strftime('%Y%m%d-%H%M%S')}"
+            path = self.reports / rid
+            try:
+                path.mkdir(parents=True, exist_ok=False)
+                return rid, path
+            except FileExistsError:
+                when += dt.timedelta(seconds=1)
+        raise AppError('No se pudo crear la carpeta del informe.')
 
     def folder(self, rid):
         if not RID.match(rid or ''):
@@ -132,6 +172,10 @@ class Lupa:
         res['files'] = sorted(f for f in FILES if (path / f).exists())
         res['competitor_thumbs'] = sorted(p.name for p in (path / 'competitor_thumbs').glob('*.jpg')) \
             if (path / 'competitor_thumbs').is_dir() else []
+        try:
+            res['owner_connected'] = ytlib.load_json(str(path / 'video.json')).get('channel_id') in self.google.channel_ids()
+        except (OSError, ValueError):
+            res['owner_connected'] = False
         vf = path / 'variantes' / 'variants.json'
         res['variants'] = json.loads(vf.read_text(encoding='utf-8')) if vf.exists() else None
         res['id'] = rid
@@ -175,7 +219,12 @@ class Lupa:
         def work():
             with self.busy:
                 job['status'] = 'running'
-                rid, path = self.new_folder(vid)
+                self.google.prefer = body.get('owner_channel') or None
+                try:
+                    rid, path = self.new_folder(vid)
+                except (AppError, OSError) as exc:
+                    job.update(status='error', error=str(exc))
+                    return
                 try:
                     res, _ = run_all.run(url, str(path), query=body.get('query') or None,
                                          keyword=body.get('keyword') or None, goal=body.get('goal') or 'ambos',
@@ -183,9 +232,25 @@ class Lupa:
                                          competitors=bool(body.get('competitors', True)),
                                          limit=int(body.get('limit') or 20), region=body.get('region') or None,
                                          lang=body.get('lang') or None, progress=progress)
+                    vch = ytlib.load_json(str(path / 'video.json')).get('channel_id') if res else None
+                    if res and vch in self.google.channel_ids():
+                        progress('privado', 'running', 'Consultando YouTube Analytics…')
+                        try:
+                            rep = self.owner_data(path, vch)
+                            progress('privado', 'ok', 'retención, fuentes de tráfico y búsquedas'
+                                     + (f" ({len(rep['errors'])} consultas fallaron)" if rep['errors'] else ''))
+                            res = analyze_video.build(str(path), body.get('keyword') or None, body.get('goal') or 'ambos')
+                            res['steps'] = [dict(s) for s in job['steps']]
+                            ytlib.save_json(str(path / 'analysis.json'), res)
+                            (path / 'report.md').write_text(analyze_video.render(res), encoding='utf-8')
+                        except Exception as exc:  # el análisis público ya está guardado: no perderlo
+                            progress('privado', 'error', str(exc) if isinstance(exc, google_auth.GoogleError)
+                                     else f'{type(exc).__name__}: {exc}')
                 except Exception as exc:  # nunca dejar el trabajo colgado
                     res = None
                     progress('error', 'error', f'{type(exc).__name__}: {exc}')
+                finally:
+                    self.google.prefer = None
                 if res:
                     job.update(status='done', report=rid)
                 else:
@@ -287,7 +352,7 @@ def make_handler(app, port):
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Referrer-Policy', 'no-referrer')
-            self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://i.ytimg.com; "
+            self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://i.ytimg.com https://yt3.ggpht.com; "
                              "style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'")
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
@@ -317,6 +382,20 @@ def make_handler(app, port):
                                      else 'text/css; charset=utf-8')
                 if path == '/api/status':
                     return self.send(app.status())
+                if path == '/api/google':
+                    return self.send(app.google_status())
+                if path == '/api/google/videos':
+                    try:
+                        return self.send(app.google.videos((q.get('channel') or [''])[0], (q.get('page') or [None])[0]))
+                    except google_auth.GoogleError as exc:
+                        raise AppError(str(exc)) from None
+                if path == '/oauth/callback':
+                    try:
+                        ids = app.google.complete(q)
+                        app.oauth_message = {'ok': True, 'text': f'Sesión iniciada: {len(ids)} canal(es) conectado(s).'}
+                    except google_auth.GoogleError as exc:
+                        app.oauth_message = {'ok': False, 'text': str(exc)}
+                    return self.send(b'', 302, mime='text/plain', extra={'Location': '/#/cuenta'})
                 if path == '/api/reports':
                     return self.send(app.list_reports())
                 m = re.fullmatch(r'/api/reports/([\w-]+)', path)
@@ -384,6 +463,22 @@ def make_handler(app, port):
                     except ytlib.FetchError as exc:
                         raise AppError(str(exc)) from None
                     return self.send(rows)
+                if path.startswith('/api/google/'):
+                    action = path.rsplit('/', 1)[1]
+                    try:
+                        if action == 'config':
+                            app.google.configure(data.get('client'))
+                            return self.send(app.google_status())
+                        if action == 'login':
+                            return self.send({'url': app.google.authorize_url('http://' + self.headers['Host'])})
+                        if action == 'disconnect':
+                            app.google.disconnect(data.get('channel'))
+                            return self.send(app.google_status())
+                    except google_auth.GoogleError as exc:
+                        raise AppError(str(exc)) from None
+                m = re.fullmatch(r'/api/reports/([\w-]+)/owner', path)
+                if m:
+                    return self.send({'report': app.refresh_owner(m.group(1))})
                 m = re.fullmatch(r'/api/reports/([\w-]+)/variants', path)
                 if m:
                     return self.send(app.variants(m.group(1), data))

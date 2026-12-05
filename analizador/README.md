@@ -32,15 +32,22 @@ Para cerrar: Ctrl+C en la ventana de la Terminal. Otro puerto: `python3 server.p
 - **Copiar pedido para Claude**: copia el informe con las instrucciones para que Claude (con la skill) escriba
   variantes de título, conceptos de miniatura y la apertura reescrita.
 - **Ajustes**: API key de YouTube Data (opcional, más estable que yt-dlp).
+- **Tu cuenta**: iniciar sesión con Google (canal personal o canales de marca que administrás). Lista tus
+  videos, incluidos ocultos y privados, y suma al análisis la curva de retención con lo que se dice en cada
+  caída, las fuentes de tráfico, las búsquedas que traen vistas y los videos junto a los que te sugieren.
+  Requiere crear una vez un cliente OAuth «App de escritorio» en Google Cloud (la pantalla explica los pasos).
+  Los editores invitados desde YouTube Studio no pueden usar la API: el dueño tiene que iniciar sesión.
 
 ## Datos y privacidad
 
 Los análisis se guardan en `analizador/data/` (excluida de Git). La API key, si la cargás, queda en
 `data/config.json` sin cifrar y con permisos solo para tu usuario. El servidor solo escucha en 127.0.0.1,
-rechaza pedidos de otros sitios y no tiene usuarios ni contraseñas.
+rechaza pedidos de otros sitios y no tiene usuarios ni contraseñas. La sesión de Google (solo permisos de lectura)
+queda en `data/google.json`, cifrada con DPAPI en Windows y con permisos 0600 en macOS/Linux; «Desconectar»
+la borra y la revoca en Google. Con la app de Google Cloud en modo «Prueba», la sesión dura 7 días.
 
 Los puntajes son una rúbrica editorial, no una predicción de vistas. Con datos públicos no hay CTR,
-impresiones ni retención de videos ajenos.
+impresiones ni retención de videos ajenos. Impresiones y CTR tampoco están en la API de Analytics: se ven en Studio.
 
 ## Pruebas
 

@@ -3,7 +3,7 @@ const TOKEN = document.querySelector('meta[name="lupa-token"]').content;
 const $app = document.getElementById('app');
 const AREAS = ['título', 'miniatura', 'gancho', 'estructura', 'contenido', 'seo', 'descripción', 'etiquetas', 'engagement', 'posicionamiento', 'canal'];
 const STEP_LABEL = {video: 'Datos del video, miniatura y transcripción', canal: 'Videos del canal (línea base)',
-  competencia: 'Competencia en la búsqueda', 'análisis': 'Análisis e informe', error: 'Error'};
+  competencia: 'Competencia en la búsqueda', 'análisis': 'Análisis e informe', privado: 'Datos privados (YouTube Analytics)', error: 'Error'};
 let pollTimer = null;
 let current = null;
 
@@ -52,6 +52,7 @@ function route() {
   if (view === 'manual') return manual();
   if (view === 'ideas') return ideas();
   if (view === 'ajustes') return settings();
+  if (view === 'cuenta') return id ? channelVideos(id) : account();
   home();
 }
 window.addEventListener('hashchange', route);
@@ -131,7 +132,7 @@ function job(id) {
 
 // ---------------------------------------------------------------- informe
 const TABS = [['resumen', 'Resumen'], ['miniatura', 'Miniatura'], ['titulo', 'Título y SEO'], ['gancho', 'Gancho y ritmo'],
-  ['canal', 'Canal'], ['competencia', 'Competencia'], ['similares', 'Ejemplos que funcionaron'], ['variantes', 'Variantes A/B/C'], ['transcripcion', 'Transcripción']];
+  ['canal', 'Canal'], ['competencia', 'Competencia'], ['similares', 'Ejemplos'], ['variantes', 'Variantes A/B/C'], ['privado', 'Datos privados'], ['transcripcion', 'Transcripción']];
 
 async function report(id, tab) {
   if (!current || current.id !== id) {
@@ -140,7 +141,7 @@ async function report(id, tab) {
   }
   const r = current, v = r.video, S = r.sections;
   const views = {resumen: tabSummary, miniatura: tabThumb, titulo: tabTitle, gancho: tabHook, canal: tabChannel,
-    competencia: tabComp, similares: tabSimilar, variantes: tabVariants, transcripcion: tabTranscript};
+    competencia: tabComp, similares: tabSimilar, variantes: tabVariants, privado: tabOwner, transcripcion: tabTranscript};
   render(`<section class="rhead">
     ${r.files.includes('thumbnail.jpg') ? `<img class="rthumb" src="/files/${id}/thumbnail.jpg" alt="Miniatura">` : ''}
     <div><h1>${esc(v.title)}</h1>
@@ -159,6 +160,7 @@ async function report(id, tab) {
     <nav class="tabs">${TABS.map(([k, l]) => `<a href="#/r/${id}/${k}" class="${k === tab ? 'active' : ''}">${l}</a>`).join('')}</nav>
     <section class="tab">${(views[tab] || tabSummary)(r, S, id)}</section>`);
   if (tab === 'variantes') bindVariants(r, id, tab);
+  if (tab === 'privado') bindOwner(r, id, tab);
   document.getElementById('copy').onclick = () => copyPrompt(id);
   const del = document.getElementById('del');
   del.onclick = async () => {
@@ -539,6 +541,145 @@ async function settings() {
   <p class="muted small">Si los videos dejan de descargarse, actualizá yt-dlp: <code>pip3 install -U yt-dlp</code>.</p></section>`);
   document.getElementById('kset').onsubmit = async e => { e.preventDefault(); try { await api('/api/settings', {youtube_api_key: document.getElementById('key').value}); toast('Clave guardada.'); settings(); } catch (err) { toast(err.message, true); } };
   document.getElementById('kdel').onclick = async () => { await api('/api/settings', {youtube_api_key: ''}); toast('Clave quitada.'); settings(); };
+}
+
+// ---------------------------------------------------------------- cuenta de Google
+const GC = 'https://console.cloud.google.com';
+async function account() {
+  const g = await api('/api/google');
+  if (g.message) toast(g.message.text, !g.message.ok);
+  const setup = `<h2>${g.configured ? 'Cliente de Google' : 'Preparar el inicio de sesión (una sola vez, unos 10 minutos)'}</h2>
+    ${g.configured ? '<p class="small">Cliente OAuth importado. Podés reemplazarlo importando otro JSON.</p>' : `<p class="small">Lupa corre en tu computadora y no tiene un servidor propio,
+      así que el permiso de Google se crea en tu cuenta de Google Cloud (gratis):</p>
+    <ol class="small steps-list">
+      <li>Creá un proyecto en <a href="${GC}/projectcreate" target="_blank" rel="noreferrer">Google Cloud</a>.</li>
+      <li>Habilitá <a href="${GC}/apis/library/youtube.googleapis.com" target="_blank" rel="noreferrer">YouTube Data API v3</a> y
+        <a href="${GC}/apis/library/youtubeanalytics.googleapis.com" target="_blank" rel="noreferrer">YouTube Analytics API</a>.</li>
+      <li>En <a href="${GC}/auth/overview" target="_blank" rel="noreferrer">Google Auth Platform</a> completá la marca (nombre «Lupa» y tu correo),
+        elegí público <b>Externo</b> y en <a href="${GC}/auth/audience" target="_blank" rel="noreferrer">Público</a> agregá tu correo como usuario de prueba
+        (y el del dueño de cualquier canal que quieras conectar).</li>
+      <li>En <a href="${GC}/auth/clients" target="_blank" rel="noreferrer">Clientes</a>: Crear cliente → tipo <b>App de escritorio</b> → descargá el JSON.</li>
+      <li>Importalo acá abajo.</li></ol>
+    <p class="muted small">Mientras la app esté en modo «Prueba», Google corta la sesión a los 7 días: si ves «sesión vencida», iniciá sesión de nuevo.</p>`}
+    <form id="gcfg" class="row"><input id="gjson" type="file" accept="application/json,.json" aria-label="JSON del cliente OAuth"><button class="ghost">Importar JSON</button></form>`;
+  render(`<section class="card narrow"><h1>Tu cuenta de Google</h1>
+    <p>Con la sesión iniciada, Lupa ve los videos de tus canales (también ocultos y privados) y suma al análisis los datos que solo ve el dueño:
+      curva de retención, fuentes de tráfico, búsquedas que traen vistas y videos que te sugieren. Solo pide permisos de lectura.</p>
+    ${g.configured ? `<p><button id="glogin">${g.channels.length ? 'Conectar otro canal' : 'Iniciar sesión con Google'}</button></p>` : ''}
+    ${g.channels.length ? `<h2>Canales conectados</h2><ul class="chlist">${g.channels.map(c => `<li>
+      ${c.thumbnail ? `<img src="${esc(c.thumbnail)}" alt="">` : '<span class="avatar">▶</span>'}
+      <div><b>${esc(c.title)}</b><br><span class="muted small">${esc(c.handle || '')} · ${compact(c.subscribers)} suscriptores · ${compact(c.videos)} videos</span></div>
+      <a class="button" href="#/cuenta/${esc(c.id)}">Ver videos</a><button class="ghost danger" data-disc="${esc(c.id)}">Desconectar</button></li>`).join('')}</ul>` : ''}
+    <div class="note small"><b>Canales de marca:</b> al iniciar sesión, Google te deja elegir la cuenta personal o un canal de marca que administrás;
+      repetí «Conectar otro canal» para sumar más.<br><b>Si sos editor invitado desde YouTube Studio</b> (Configuración → Permisos), Google no permite usar
+      ese acceso desde aplicaciones externas: el dueño tiene que iniciar sesión una vez en tu Lupa, o darte el rol de administrador de la cuenta de marca.
+      <a href="https://support.google.com/youtube/answer/9367690" target="_blank" rel="noreferrer">Ver la ayuda de Google</a>.</div>
+    ${setup}</section>`);
+  const login = document.getElementById('glogin');
+  if (login) login.onclick = async () => { try { location.href = (await api('/api/google/login', {})).url; } catch (err) { toast(err.message, true); } };
+  document.getElementById('gcfg').onsubmit = async e => {
+    e.preventDefault();
+    const f = document.getElementById('gjson').files[0];
+    if (!f) return toast('Elegí el archivo JSON descargado de Google Cloud.', true);
+    try { await api('/api/google/config', {client: await f.text()}); toast('Cliente importado. Ya podés iniciar sesión.'); account(); } catch (err) { toast(err.message, true); }
+  };
+  document.querySelectorAll('[data-disc]').forEach(b => b.onclick = async () => {
+    if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Confirmar'; return; }
+    try { await api('/api/google/disconnect', {channel: b.dataset.disc}); toast('Canal desconectado.'); account(); } catch (err) { toast(err.message, true); }
+  });
+}
+
+const PRIVACY = {public: 'público', unlisted: 'oculto', private: 'privado'};
+async function channelVideos(cid, page, acc) {
+  if (!page) render('<p class="muted">Cargando videos…</p>');
+  let d;
+  try { d = await api(`/api/google/videos?channel=${encodeURIComponent(cid)}${page ? '&page=' + encodeURIComponent(page) : ''}`); }
+  catch (err) { render(`<section class="card"><p class="warn">${esc(err.message)}</p><a href="#/cuenta">Volver</a></section>`); return; }
+  const items = (acc || []).concat(d.items);
+  render(`<section class="card"><p><a href="#/cuenta">← Tu cuenta</a></p><h1>${esc(d.channel.title)}</h1>
+    <p class="muted small">Elegí un video para analizarlo con los datos públicos y los privados de YouTube Analytics.</p>
+    <div class="exs wide">${items.map(v => `<div class="ex"><img src="${esc(v.thumbnail || '')}" alt="" loading="lazy">
+      <span class="ext">${esc(v.title)}</span><span class="exm">${(v.published_at || '').slice(0, 10)} · ${v.views != null ? compact(v.views) + ' vistas' : ''}
+      ${v.privacy !== 'public' ? `<span class="pill media">${esc(PRIVACY[v.privacy] || v.privacy)}</span>` : ''}</span>
+      <button class="ghost" data-an="${esc(v.id)}">Analizar</button></div>`).join('') || '<p class="muted">Este canal no tiene videos.</p>'}</div>
+    ${d.next ? '<p><button class="ghost" id="more">Cargar más</button></p>' : ''}</section>`);
+  document.querySelectorAll('[data-an]').forEach(b => b.onclick = async () => {
+    try { const j = await api('/api/analyze', {url: 'https://www.youtube.com/watch?v=' + b.dataset.an, owner_channel: cid}); location.hash = '#/job/' + j.id; }
+    catch (err) { toast(err.message, true); }
+  });
+  const more = document.getElementById('more');
+  if (more) more.onclick = () => channelVideos(cid, d.next, items);
+}
+
+// ---------------------------------------------------------------- datos privados en el informe
+function retentionChart(o, dur) {
+  const P = o.retention, W = 720, H = 220, L = 40, B = 24, T = 10;
+  const maxY = Math.max(1, ...P.map(p => p.watch));
+  const x = t => L + (t / dur) * (W - L - 10), y = w => T + (1 - w / maxY) * (H - T - B);
+  const path = P.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.watch).toFixed(1)}`).join('');
+  const ticksY = [0, 0.25, 0.5, 0.75, 1].filter(v => v <= maxY);
+  const ticksX = [0, 0.25, 0.5, 0.75, 1].map(f => f * dur);
+  const drops = (o.drops || []).map(d => { const p = P.find(q => q.t >= d.from) || P[0];
+    return `<circle class="drop" cx="${x(p.t).toFixed(1)}" cy="${y(p.watch).toFixed(1)}" r="5"><title>${esc(d.at)}: −${num(d.drop * 100)}%</title></circle>`; }).join('');
+  return `<div class="chart"><svg id="ret" viewBox="0 0 ${W} ${H}" role="img" aria-label="Curva de retención">
+    ${ticksY.map(v => `<line class="grid" x1="${L}" x2="${W - 10}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${Math.round(v * 100)}%</text>`).join('')}
+    ${ticksX.map(t => `<text class="ax" x="${x(t)}" y="${H - 6}" text-anchor="middle">${hms(t)}</text>`).join('')}
+    <path class="line" d="${path}"/>${drops}<line id="cross" class="cross" y1="${T}" y2="${H - B}" x1="-10" x2="-10"/>
+    <rect id="hit" x="${L}" y="${T}" width="${W - L - 10}" height="${H - T - B}" fill="transparent"/></svg>
+    <div id="tip" class="tip" hidden></div></div>`;
+}
+
+function tabOwner(r, S, id) {
+  const P = S.privado;
+  if (!P) return `<div class="card"><h2>Datos privados</h2>
+    <p>La retención, las fuentes de tráfico y las búsquedas que traen vistas solo las ve el dueño del canal.
+      ${r.owner_connected ? 'Este video es de un canal conectado.' : 'Iniciá sesión con Google en <a href="#/cuenta">Tu cuenta</a> con el canal dueño de este video.'}</p>
+    ${r.owner_connected ? '<button id="owner">Traer datos privados</button>' : ''}</div>`;
+  const o = P.metrics, t = o.totals || {}, dur = r.video.duration_s;
+  return `<div class="card"><h2>YouTube Analytics <small class="muted">(${esc(o.period?.start)} a ${esc(o.period?.end)})</small></h2>
+    <div class="stats"><span><b>${compact(t.views)}</b> vistas</span><span><b>${compact(t.estimatedMinutesWatched)}</b> minutos vistos</span>
+      <span><b>${hms(t.averageViewDuration)}</b> duración media vista</span><span><b>${num(t.averageViewPercentage)}%</b> visto en promedio</span>
+      <span><b>${compact(t.subscribersGained)}</b> suscriptores ganados</span></div>
+    ${o.avp_vs_channel ? `<p class="small">Porcentaje visto frente a la mediana de tu canal (${o.baseline.n} videos, ${esc(o.baseline.label)}): <b>${num(o.avp_vs_channel)}×</b></p>` : ''}
+    <ol class="recs">${P.flags.map(recItem).join('')}</ol>
+    ${r.owner_connected ? '<button class="ghost" id="owner">Actualizar datos</button>' : ''}</div>
+    ${o.retention?.length && dur ? `<div class="card"><h2>Curva de retención</h2>
+      <p class="muted small">Proporción de quienes empezaron el video que siguen mirando en cada momento (más de 100% = partes que se vuelven a ver).
+      ${o.kept_30s != null ? `Retiene ${Math.round(o.kept_30s * 100)}% a los 30 s.` : ''} ${o.relative_median != null ? `Retención relativa ${num(o.relative_median)} (0,5 = mediana de videos de duración parecida).` : ''}
+      Los puntos marcan las caídas más fuertes.</p>
+      ${retentionChart(o, dur)}
+      ${o.drops?.length ? `<h3>Qué se dice en las caídas</h3><ul class="plain small">${o.drops.map(d => `<li><b>${esc(d.at)}</b> · −${num(d.drop * 100)}%${d.text ? ` · «${esc(d.text)}»` : ''}</li>`).join('')}</ul>` : ''}
+      ${o.rewatch?.length ? `<p class="small">Partes que se vuelven a ver: ${o.rewatch.map(esc).join(', ')}</p>` : ''}</div>` : ''}
+    <div class="cols">${o.traffic?.length ? `<div class="card"><h2>De dónde vienen las vistas</h2>
+      <table class="list bars">${o.traffic.map(x => `<tr><td>${esc(x.label)}</td><td class="barcell"><div class="bar"><i class="good" data-w="${x.share * 100}"></i></div></td>
+        <td>${Math.round(x.share * 100)}%</td><td class="muted">${compact(x.views)}</td></tr>`).join('')}</table></div>` : '<div></div>'}
+    <div>${o.search_terms?.length ? `<div class="card"><h2>Búsquedas que traen vistas</h2><table class="list"><tr><th>Término</th><th>Vistas</th></tr>
+      ${o.search_terms.map(x => `<tr><td>${esc(x.term)}</td><td>${compact(x.views)}</td></tr>`).join('')}</table></div>` : ''}
+    ${o.suggested_from?.length ? `<div class="card"><h2>Videos junto a los que te sugieren</h2><ul class="plain small">${o.suggested_from.map(x =>
+      `<li><a href="${esc(x.url)}" target="_blank" rel="noreferrer">${esc(x.title || x.id)}</a> · ${compact(x.views)} vistas</li>`).join('')}</ul></div>` : ''}</div></div>`;
+}
+
+function bindOwner(r, id, tab) {
+  const b = document.getElementById('owner');
+  if (b) b.onclick = async () => {
+    b.disabled = true; b.textContent = 'Consultando…';
+    try { await api(`/api/reports/${id}/owner`, {}); current = null; await report(id, tab); toast('Datos privados actualizados.'); }
+    catch (err) { toast(err.message, true); b.disabled = false; b.textContent = 'Reintentar'; }
+  };
+  const svg = document.getElementById('ret'), o = r.sections.privado?.metrics, dur = r.video.duration_s;
+  if (!svg || !o?.retention?.length) return;
+  const tip = document.getElementById('tip'), cross = document.getElementById('cross'), hit = document.getElementById('hit');
+  const P = o.retention, L = 40, W = 720;
+  hit.onmousemove = e => {
+    const box = svg.getBoundingClientRect(), vx = (e.clientX - box.left) / box.width * W;
+    const t = Math.max(0, Math.min(dur, (vx - L) / (W - L - 10) * dur));
+    const p = P.reduce((a, q) => Math.abs(q.t - t) < Math.abs(a.t - t) ? q : a, P[0]);
+    const px = L + p.t / dur * (W - L - 10);
+    cross.setAttribute('x1', px); cross.setAttribute('x2', px);
+    tip.hidden = false; tip.innerHTML = `<b>${hms(p.t)}</b> · ${Math.round(p.watch * 100)}% sigue mirando${p.relative != null ? `<br>relativa ${num(p.relative)}` : ''}`;
+    tip.style.left = Math.min(box.width - 160, px / W * box.width + 10) + 'px';
+  };
+  hit.onmouseleave = () => { tip.hidden = true; cross.setAttribute('x1', -10); cross.setAttribute('x2', -10); };
 }
 
 route();
