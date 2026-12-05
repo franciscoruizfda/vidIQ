@@ -42,6 +42,39 @@ RULE_ACTION = {
 }
 
 
+# por qué funciona y cómo aplicarlo (para el detalle de cada acción)
+WHY = {
+    'caps': 'Un título todo en mayúsculas se lee como un grito y cuesta escanearlo. Resaltar 1 o 2 palabras guía la vista hacia lo importante.',
+    'title_long': 'En el celular y en sugeridos los títulos largos se cortan: lo que pasa de unos 70 caracteres casi no se ve.',
+    'trigger': 'Un número, una pregunta o un resultado concreto le dicen al espectador qué gana con el clic y abren curiosidad.',
+    'emoji': 'Varios emojis ocupan lugar y le restan claridad al título; uno solo puede funcionar como marca.',
+    'thumb_contrast': 'Las miniaturas se ven chiquitas en el celular: sin contraste, el sujeto se mezcla con el fondo.',
+    'thumb_dark': 'En el feed, las miniaturas luminosas resaltan entre las demás; las oscuras se pierden.',
+    'thumb_clutter': 'Con muchos elementos el ojo no sabe dónde mirar; un solo foco se entiende en medio segundo.',
+    'thumb_corner': 'YouTube tapa la esquina de abajo a la derecha con la duración del video.',
+    'duración': 'La duración define qué promesa podés cumplir y cuánto tiempo de reproducción suma cada vista.',
+    'tema': 'Tu audiencia ya demostró que quiere este tema: repetirlo con otro ángulo es la apuesta más segura.',
+    'tema nuevo': 'Si a varios canales del mismo tema les funciona, el público que buscás ya lo está pidiendo.',
+}
+HOW = {
+    'caps': ['Elegí 1 o 2 palabras que cargan la promesa (MEJOR, GANÉ, PROS) y dejá el resto en minúsculas.',
+             'Revisá cómo se ve en el celular: lo resaltado tiene que leerse primero.'],
+    'title_long': ['Poné la idea principal en los primeros 40 caracteres.', 'Sacá lo que se repite en la miniatura.'],
+    'trigger': ['Número: «5 ajustes…», «en 30 días».', 'Pregunta: «¿Cuál es la mejor…?».',
+                'Resultado: «Así gané…», «Pasé de X a Y».'],
+    'emoji': ['Si usás emoji, que sea uno y al final del título.'],
+    'thumb_contrast': ['Separá figura y fondo: sujeto claro sobre fondo oscuro o al revés.', 'Sumá borde o halo al sujeto.'],
+    'thumb_dark': ['Subí la exposición y la saturación.', 'Usá fondos claros o de color, no escenas nocturnas.'],
+    'thumb_clutter': ['Un sujeto, una idea y como mucho 3 palabras.', 'Borrá elementos que no se entienden a tamaño chico.'],
+    'thumb_corner': ['Dejá libre la esquina de abajo a la derecha: ahí va la duración.'],
+    'duración': ['Planificá el guion para esa duración, sin estirar ni cortar de más.', 'Si el tema da para más, partilo en dos videos.'],
+    'tema': ['Buscá un ángulo nuevo del mismo tema: otra pregunta, otra comparación, otro resultado.',
+             'Tomá el título y la miniatura de tu éxito como base.'],
+    'tema nuevo': ['Mirá cómo lo titularon y qué miniatura usaron los ejemplos, y hacé tu versión.',
+                   'Sumale tu experiencia o tus resultados: es lo que te diferencia.'],
+}
+
+
 def median(vals):
     vals = [v for v in vals if v is not None]
     return st.median(vals) if vals else None
@@ -207,6 +240,27 @@ def _has(title, phrase):
     return re.search(r'(?<!\w)' + re.escape(tk.norm(phrase)) + r'(?!\w)', tk.norm(_clean(title))) is not None
 
 
+def _cmp(label, yes, no):
+    """Comparación para el detalle: mediana de rendimiento de los que lo hacen y de los que no."""
+    my, mn = median([x['perf'] for x in yes]), median([x['perf'] for x in no])
+    return {'label': label, 'yes': round(my, 2) if my is not None else None, 'no': round(mn, 2) if mn is not None else None,
+            'n_yes': len(yes), 'n_no': len(no)}
+
+
+def _split(items, fn):
+    yes, no = [], []
+    for x in items:
+        try:
+            r = fn(x)
+        except Exception:
+            r = None
+        if r is True:
+            yes.append(x)
+        elif r is False:
+            no.append(x)
+    return yes, no
+
+
 def _phrase_ratio(items, phrase):
     yes = [x['perf'] for x in items if _has(x.get('title'), phrase)]
     no = [x['perf'] for x in items if not _has(x.get('title'), phrase)]
@@ -242,7 +296,12 @@ def actions(own, others, m, recent_n=10):
         if gap < 0.3:
             continue
         score = gap * (sum(math.log(p['ratio']) for p in sup) + (0.4 if len(sup) == 2 else 0))
-        acts.append({'id': rid, 'kind': 'regla', 'area': area, 'title': title,
+        do, dont = evidence.rules(None)[rid][:2]
+        detail = {'do': do, 'dont': dont, 'why_long': WHY.get(rid), 'how': HOW.get(rid, []),
+                  'compare': [_cmp('Tu canal', *_split(own, pred)), _cmp('Otros canales del tema', *_split(others, pred))],
+                  'missing': [_ex(v) for v in recent if pred(v) is False][:4],
+                  'videos': [_ex(x) for x in sorted(_split(others, pred)[0], key=lambda x: (-x['perf'], x['id']))[:8]]}
+        acts.append({'id': rid, 'kind': 'regla', 'area': area, 'title': title, 'detail': detail,
                      'why': f"{round(gap * 100)}% de tus últimos {len(flags)} videos no lo hace.",
                      'own': po if po and po['verdict'] == 'apoya' else None,
                      'niche': pn if pn and pn['verdict'] == 'apoya' else None,
@@ -263,7 +322,12 @@ def actions(own, others, m, recent_n=10):
         sup = math.log(r_own) + (math.log(r_n) if r_n and r_n > 1 else 0)
         ex_n = sorted([x for x in others if _has(x.get('title'), phrase) and x['perf'] >= 1], key=lambda x: -x['perf'])[:4]
         ex_o = sorted([x for x in own if _has(x.get('title'), phrase)], key=lambda x: -x['perf'])[:3]
-        acts.append({'id': 'tema:' + phrase, 'kind': 'tema', 'area': 'tema', 'title': f'Hacé más videos sobre «{phrase}»',
+        has = lambda x: _has(x.get('title'), phrase)  # noqa: E731
+        detail = {'do': f'hablan de «{phrase}»', 'dont': 'tratan otros temas', 'why_long': WHY['tema'], 'how': HOW['tema'],
+                  'compare': [_cmp('Tu canal', *_split(own, has)), _cmp('Otros canales del tema', *_split(others, has))],
+                  'missing': [],
+                  'videos': [_ex(x) for x in sorted([x for x in others if has(x)], key=lambda x: (-x['perf'], x['id']))[:8]]}
+        acts.append({'id': 'tema:' + phrase, 'kind': 'tema', 'area': 'tema', 'title': f'Hacé más videos sobre «{phrase}»', 'detail': detail,
                      'why': f'Es lo que más se repite en tus éxitos ({n_own} videos).',
                      'own': {'ratio': r_own, 'verdict': 'apoya', 'n': len(own), 'n_yes': n_own},
                      'niche': {'ratio': r_n, 'verdict': 'apoya', 'n': len(others), 'n_yes': n_n} if r_n and r_n > 1 else None,
@@ -296,7 +360,15 @@ def actions(own, others, m, recent_n=10):
         share = sum(1 for v in recent if bucket(v.get('duration_s')) == best) / len(recent) if recent else 1
         if r_own and r_own >= 1.25 and share < 0.6 and (r_n is None or r_n >= 0.9):
             ex_n = sorted([x for x in others if bucket(x.get('duration_s')) == best and x['perf'] >= 1], key=lambda x: -x['perf'])[:4]
-            acts.append({'id': 'duracion', 'kind': 'duración', 'area': 'duración', 'title': f'Apuntá a videos de {best}',
+            inb = lambda x: bucket(x.get('duration_s')) == best if bucket(x.get('duration_s')) else None  # noqa: E731
+            order = ['menos de 8 min', '8 a 15 min', '15 a 30 min', 'más de 30 min']
+            detail = {'do': f'duran {best}', 'dont': 'tienen otra duración', 'why_long': WHY['duración'], 'how': HOW['duración'],
+                      'compare': [_cmp('Tu canal', *_split(own, inb)), _cmp('Otros canales del tema', *_split(others, inb))],
+                      'buckets': [{'label': b, 'own': round(bo[b][0], 2) if b in bo else None, 'n_own': bo[b][1] if b in bo else 0,
+                                   'niche': round(bn[b][0], 2) if b in bn else None, 'n_niche': bn[b][1] if b in bn else 0} for b in order],
+                      'missing': [_ex(v) for v in recent if bucket(v.get('duration_s')) not in (best, None)][:4],
+                      'videos': [_ex(x) for x in ex_n]}
+            acts.append({'id': 'duracion', 'kind': 'duración', 'area': 'duración', 'title': f'Apuntá a videos de {best}', 'detail': detail,
                          'why': f'Solo {round(share * 100)}% de tus últimos videos dura eso.',
                          'own': {'ratio': r_own, 'verdict': 'apoya', 'n': len(own), 'n_yes': bo[best][1]},
                          'niche': {'ratio': r_n, 'verdict': 'apoya', 'n': len(others), 'n_yes': bn[best][1]} if r_n and r_n > 1 else None,
@@ -372,7 +444,12 @@ def new_topics(own, others, common=()):
         why = (f"Tenés «{close.get('title')}», pero no esta variante, que funciona en {len(chans)} canales de tu tema." if close
                else f'Funciona en {len(chans)} canales de tu tema y vos todavía no lo hiciste.')
         ex = sorted(vids, key=lambda x: (-x['perf'], x['id']))[:4]
-        out.append({'id': 'nuevo:' + label, 'kind': 'tema nuevo', 'area': 'tema', 'title': f'Probá un video sobre «{label}»',
+        detail = {'do': f'tratan «{label}»', 'dont': 'tratan otros temas', 'why_long': WHY['tema nuevo'], 'how': HOW['tema nuevo'],
+                  'compare': [_cmp('Otros canales del tema', vids, [x for x in others if x['id'] not in cl])],
+                  'closest': _ex(close) if close else None, 'missing': [],
+                  'videos': [_ex(x) for x in sorted(vids, key=lambda x: (-x['perf'], x['id']))[:8]]}
+        out.append({'id': 'nuevo:' + label, 'kind': 'tema nuevo', 'area': 'tema', 'title': f'Probá un video sobre «{label}»', 'detail': detail,
+                    'label': label,
                     'why': why,
                     'own': None, 'niche': {'ratio': round(r, 2), 'verdict': 'apoya', 'n': len(others), 'n_yes': len(vids)},
                     'examples': [_ex(x) for x in ex], 'own_examples': [], 'score': round(math.log(r) * 0.8, 3)})
@@ -484,3 +561,82 @@ def look_alikes(own_top, others, k=8):
         if len(out) >= k:
             break
     return out
+
+
+# ================================================================ bocetos de título y miniatura
+
+FILLER = {'mejor', 'mejores', 'nuevo', 'nueva', 'como', 'cómo', 'todo', 'toda', 'así', 'asi'}
+
+
+def _natural(title, stems_, max_words=7):
+    """Tramo del título de referencia que contiene las palabras de la idea, con sus conectores («sensibilidad y configuración para mando»)."""
+    toks = re.findall(r"[\wáéíóúüñÁÉÍÓÚÜÑ']+", title or '')
+    idx = [i for i, t in enumerate(toks) if tk.stem(tk.strip_accents(t.lower())) in stems_]
+    if not idx:
+        return ''
+    a, b = min(idx), max(idx)
+    while a < b and toks[a].lower() in FILLER:
+        a += 1
+    span = toks[a:b + 1]
+    if len(span) > max_words:
+        span = [toks[i] for i in idx if toks[i].lower() not in FILLER][:4]
+    return ' '.join(w.lower() for w in span)
+
+
+def _caps(title, words):
+    """Minúsculas salvo la primera letra y 1-2 palabras de énfasis en MAYÚSCULAS."""
+    t = title[:1].upper() + title[1:]
+    for w in words[:2]:
+        t = re.sub(r'(?<!\w)' + re.escape(w) + r'(?!\w)', w.upper(), t, count=1, flags=re.I)
+    return t
+
+
+def _fit(title):
+    return title if len(title) <= 70 else title[:67].rstrip() + '…'
+
+
+def _titles(phrase, kind):
+    """Tres bocetos con fórmulas distintas (resultado, número, pregunta) alrededor de la frase del tema."""
+    p = phrase.strip()
+    key = max([w for w in p.split() if w not in FILLER and w not in tk.STOP and len(w) > 3] or [p.split()[0]], key=len)
+    P = p[:1].upper() + p[1:]
+    forms = [(f'{P}: lo que nadie te contó', [key]), (f'5 claves de {p} (explicado fácil)', [key]),
+             (f'¿Vale la pena? {P} a prueba', ['pena'])]
+    if kind == 'rehacer':
+        forms = forms[:2]
+    return [_fit(_caps(t, w)) for t, w in forms]
+
+
+def _thumb_text(phrase, skip):
+    ok = [w for w in phrase.split() if w not in FILLER and w not in tk.STOP and len(w) > 2]
+    ws = [w for w in ok if tk.stem(tk.strip_accents(w)) not in skip] or ok or phrase.split()
+    return ' '.join(w.upper() for w in sorted(ws, key=lambda w: (-len(w), w))[:2])
+
+
+def sketches(acts, pk, own, others, k=6):
+    """Bocetos de título y miniatura para las ideas (temas) y para rehacer videos propios, basados en referencias."""
+    skip = {d[1] for d in dominants(own)}
+    out = []
+    for a in acts:
+        if a['kind'] not in ('tema', 'tema nuevo') or not a.get('examples'):
+            continue
+        ref = a['examples'][0]
+        stems_ = evidence.stems(a.get('label') or a['title'].split('«')[-1].rstrip('»')) - skip
+        phrase = _natural(ref['title'], stems_) or (a.get('label') or '')
+        if len(phrase.split()) < 1:
+            continue
+        out.append({'source': a['title'], 'kind': a['kind'], 'titles': _titles(phrase, 'idea'),
+                    'thumb': {'text': _thumb_text(phrase, skip), 'ref': ref['id']}, 'refs': a['examples'][:3]})
+    for r in (pk or {}).get('redo', []):
+        ref = r['refs'][0]
+        st_own = _topic_stems(r['video']['title'], skip)
+        shared = st_own & evidence.stems(ref['title']) or st_own  # el tema que comparten, no todo el título propio
+        phrase = _natural(ref['title'], shared, max_words=5) or _natural(r['video']['title'], shared, max_words=5)
+        if not phrase:
+            continue
+        out.append({'source': f"Rehacer «{r['video']['title']}»", 'kind': 'rehacer', 'video': r['video'],
+                    'titles': [_fit(_caps(r['video']['title'].lower(), [max(phrase.split(), key=len)]))] + _titles(phrase, 'rehacer'),
+                    'thumb': {'text': _thumb_text(phrase, skip), 'ref': ref['id']}, 'refs': r['refs'][:3]})
+        if len(out) >= k:
+            break
+    return out[:k]

@@ -128,7 +128,63 @@ function actionCard(a, i, th) {
     <div class="proofs">${a.own ? `<span class="pf">${ic('tv')} Tu canal <b>${xfmt(a.own.ratio)}</b></span>` : ''}
       ${a.niche ? `<span class="pf">${ic('users')} Otros canales <b>${xfmt(a.niche.ratio)}</b></span>` : ''}</div>
     ${a.examples?.length ? `<div class="exstrip">${a.examples.slice(0, 3).map(e => miniEx(e, th)).join('')}</div>` : ''}
-    ${a.own_examples?.length ? `<details class="why"><summary>${ic('info')} Tus videos que ya lo hacen</summary><div class="exstrip">${a.own_examples.map(e => miniEx(e, th)).join('')}</div></details>` : ''}</div>`;
+    ${a.detail ? actionDetail(a, th) : a.own_examples?.length ? `<details class="why"><summary>${ic('info')} Tus videos que ya lo hacen</summary><div class="exstrip">${a.own_examples.map(e => miniEx(e, th)).join('')}</div></details>` : ''}</div>`;
+}
+
+// barras «lo hacen / no lo hacen», en veces la mediana (1× = un video típico)
+function cmpBars(rows) {
+  rows = rows.filter(c => c.yes != null && c.no != null);
+  if (!rows.length) return '';
+  const max = Math.max(1, ...rows.flatMap(c => [c.yes, c.no]));
+  return `<div class="cmp">${rows.map(c => `<div class="cmprow"><p class="cmplab">${ic(c.label === 'Tu canal' ? 'tv' : 'users')} ${esc(c.label)}</p>
+    <div class="cmpbar"><span>Lo hacen <small>${c.n_yes}</small></span><div class="bar"><i class="good" data-w="${c.yes / max * 100}"></i></div><b class="good">${xfmt(c.yes)}</b></div>
+    <div class="cmpbar"><span>No lo hacen <small>${c.n_no}</small></span><div class="bar"><i class="low" data-w="${c.no / max * 100}"></i></div><b>${xfmt(c.no)}</b></div></div>`).join('')}</div>`;
+}
+
+// duración: tu canal frente a otros canales, por tramo
+function bucketBars(bs) {
+  const max = Math.max(1, ...bs.flatMap(b => [b.own || 0, b.niche || 0]));
+  return `<div class="bkt">${bs.map(b => `<div class="bktrow"><span>${esc(b.label)}</span>
+    <div class="bar"><i class="good" data-w="${(b.own || 0) / max * 100}"></i></div><b>${b.own != null ? xfmt(b.own) : '–'}<small> ${b.n_own}</small></b>
+    <div class="bar"><i class="alt" data-w="${(b.niche || 0) / max * 100}"></i></div><b>${b.niche != null ? xfmt(b.niche) : '–'}<small> ${b.n_niche}</small></b></div>`).join('')}
+    <div class="legend"><span class="sw good"></span>tu canal <span class="sw alt"></span>otros canales <small class="muted">· número chico = cantidad de videos</small></div></div>`;
+}
+
+// detalle desplegable de una acción: por qué, cómo, comparación y ejemplos
+function actionDetail(a, th) {
+  const d = a.detail;
+  return `<details class="more"><summary>${ic('list')} Ver el detalle</summary><div class="morebody">
+    ${d.why_long ? `<div class="mblock"><h4>${ic('info')} Por qué funciona</h4><p>${esc(d.why_long)}</p></div>` : ''}
+    ${cmpBars(d.compare || []) ? `<div class="mblock"><h4>${ic('bars')} La prueba <small>rendimiento mediano: 1× es un video típico</small></h4>
+      <p class="small muted">Videos que ${esc(d.do)} frente a los que ${esc(d.dont)}.</p>${cmpBars(d.compare)}</div>` : ''}
+    ${(d.buckets || []).length ? `<div class="mblock"><h4>${ic('clock')} Por duración</h4>${bucketBars(d.buckets)}</div>` : ''}
+    ${(d.how || []).length ? `<div class="mblock"><h4>${ic('check')} Cómo aplicarlo</h4><ul class="how">${d.how.map(h => `<li>${esc(h)}</li>`).join('')}</ul></div>` : ''}
+    ${d.closest ? `<div class="mblock"><h4>${ic('tv')} Lo más parecido que ya hiciste</h4><div class="pkgrid">${pkCard(d.closest, th, true)}</div></div>` : ''}
+    ${(d.missing || []).length ? `<div class="mblock"><h4>${ic('alert')} Tus últimos videos que no lo hacen</h4><div class="pkgrid">${d.missing.map(x => pkCard(x, th, true)).join('')}</div></div>` : ''}
+    ${(d.videos || []).length ? `<div class="mblock"><h4>${ic('users')} Videos de otros canales que lo hacen <small>los que mejor rinden</small></h4><div class="pkgrid">${d.videos.map(x => pkCard(x, th)).join('')}</div></div>` : ''}
+  </div></details>`;
+}
+
+// bocetos de título y miniatura: un esbozo en HTML sobre una referencia del tema
+const SK_KIND = {tema: ['Tema que ya te funciona', 'good'], 'tema nuevo': ['Idea nueva', 'baja'], rehacer: ['Rehacer un video tuyo', 'mid']};
+const skLong = t => { const w = Math.max(0, ...String(t).split(/\s+/).map(x => x.length)); return w > 12 ? ' xlong' : w > 9 ? ' long' : ''; };
+function sketchCard(s, th) {
+  const [kl, kc] = SK_KIND[s.kind] || ['Idea', 'na'];
+  return `<div class="sk"><div class="skthumb"><img class="skbg" src="${th(s.thumb.ref)}" alt="">
+      <span class="skface">${ic('users')}</span><b class="sktext${skLong(s.thumb.text)}">${esc(s.thumb.text)}</b><span class="sktag">boceto</span></div>
+    <div class="skbody"><span class="pill ${kc}">${kl}</span><h3>${esc(s.source)}</h3>
+      <ol class="sktitles">${s.titles.map(t => `<li><span>${esc(t)}</span><small class="${t.length > 60 ? 'warn' : 'muted'}">${t.length}</small>
+        <button class="ghost small icon" data-copy="${esc(t)}" title="Copiar título">${ic('copy')}</button></li>`).join('')}</ol>
+      ${s.video ? `<p class="small muted">${ic('tv')} Tu video: <a href="${esc(s.video.url)}" target="_blank" rel="noreferrer">${esc(s.video.title)}</a> (${xfmt(s.video.perf)})</p>` : ''}
+      <p class="small muted skbase">Basado en</p><div class="exstrip">${(s.refs || []).map(e => miniEx(e, th)).join('')}</div></div></div>`;
+}
+
+function sketchesSection(m, th) {
+  const sk = m.sketches || [];
+  if (!sk.length) return '';
+  return `<h2 class="sec">${ic('spark')} Bocetos de títulos y miniaturas <small>esbozos armados con lo que funciona en tu tema: adaptalos, no los copies</small></h2>
+    <div class="sks">${sk.map(s => sketchCard(s, th)).join('')}</div>
+    <p class="small muted sknote">${ic('info')} El fondo es la miniatura de referencia, desenfocada: reemplazalo por una captura de tu video y el ícono por tu cara con una expresión clara. Texto: 1 a 3 palabras grandes. Título: menos de 60 caracteres para que no se corte.</p>`;
 }
 
 // «por qué»: evidencia y ejemplos, plegados
@@ -868,6 +924,7 @@ async function channelReport(crid) {
     : recs.length ? `<h2 class="sec">${ic('target')} Hacé esto primero</h2><div class="bigrecs">${recs.slice(0, 3).map((x, i) => bigRec(x, i)).join('')}</div>` : ''}
   ${acts.length && recs.length ? `<details class="card fold"><summary><h2 class="sec2">${ic('alert')} Señales del canal (${recs.length})</h2></summary><ol class="recs">${recs.map(recItem).join('')}</ol></details>`
     : recs.length > 3 ? `<ol class="recs">${recs.slice(3).map(recItem).join('')}</ol>` : ''}
+  ${sketchesSection(m, th)}
   ${packagingSection(m, th)}
   ${(m.top || []).length ? `<h2 class="sec">${ic('star')} Tus éxitos <small>cuántas veces la mediana del canal</small></h2><div class="hits">${m.top.map(x => vcard(x, 'good')).join('')}</div>` : ''}
   ${pats.length ? `<h2 class="sec">${ic('bars')} Qué funciona en tu canal</h2><div class="pats">${pats.map(pattern).join('')}</div>` : ''}
@@ -895,6 +952,9 @@ async function channelReport(crid) {
   ${(r.observations || []).length ? `<details class="card fold"><summary><h2 class="sec2">${ic('info')} Para verificar (${r.observations.length})</h2></summary><ol class="recs">${r.observations.map(recItem).join('')}</ol></details>` : ''}`);
   $app.querySelectorAll('[data-an]').forEach(b => b.onclick = async () => {
     try { const j = await api('/api/analyze', {url: 'https://www.youtube.com/watch?v=' + b.dataset.an}); location.hash = '#/job/' + j.id; } catch (err) { toast(err.message, true); }
+  });
+  $app.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast('Título copiado'); } catch (err) { toast('No se pudo copiar', true); }
   });
   document.getElementById('credo').onclick = async () => {
     try { const j = await api('/api/channel', {channel: ch.id, limit: m.n || 50, shorts: !!ch.include_shorts}); location.hash = '#/job/' + j.id; } catch (err) { toast(err.message, true); }

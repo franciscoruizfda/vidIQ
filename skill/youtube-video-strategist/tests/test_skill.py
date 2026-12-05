@@ -326,6 +326,27 @@ class ChannelAnalysisTest(unittest.TestCase):
                 self.assertTrue(all(x['perf'] >= 1.2 and x['channel'].startswith('Otro canal') for x in r['refs']))
                 self.assertEqual(len({x['channel'] for x in r['refs']}), len(r['refs']))
             self.assertTrue(res['metrics']['reference_channels'])
+            # detalle desplegable de cada acción
+            for a in acts:
+                det = a['detail']
+                self.assertTrue(det['why_long'] and det['how'])
+                self.assertTrue(det['compare'])
+                for c in det['compare']:
+                    self.assertGreater(c['n_yes'] + c['n_no'], 0)
+                self.assertTrue(all(x.get('channel', '').startswith('Otro canal') for x in det['videos']))
+            nuevo = next(a for a in acts if a['id'] == 'nuevo:mejor configuración')
+            self.assertGreater(nuevo['detail']['compare'][0]['yes'], nuevo['detail']['compare'][0]['no'])
+            # bocetos: tres títulos cortos y una miniatura basada en una referencia real del tema
+            sk = res['metrics']['sketches']
+            self.assertTrue(sk)
+            self.assertIn('rehacer', [x['kind'] for x in sk])
+            ids = {x['id'] for a in acts for x in a['examples']} | {x['id'] for r in pk['redo'] for x in r['refs']}
+            for x in sk:
+                self.assertGreaterEqual(len(x['titles']), 3)
+                self.assertTrue(all(len(t) <= 70 for t in x['titles']))
+                self.assertTrue(x['thumb']['text'] and x['thumb']['text'] == x['thumb']['text'].upper())
+                self.assertLessEqual(len(x['thumb']['text'].split()), 2)
+                self.assertIn(x['thumb']['ref'], ids)
         finally:
             shutil.rmtree(d)
 

@@ -56,7 +56,7 @@ Para diagnosticar un canal entero sin un video concreto:
 ```bash
 python3 scripts/analyze_channel.py "<url del canal o @handle>" --out analisis/canal-ID --limit 50
 ```
-Genera `channel_analysis.json` y `channel_report.md`. Los patrones salen de comparar los videos del propio canal entre sí, y `channel_niche.py` busca los temas de sus éxitos para juntar videos de otros canales del mismo tema: con ellos arma «Hacé esto primero» (3 a 6 acciones, cada una con su respaldo en el canal y en otros canales, y ejemplos) y elige miniaturas de otros canales que rinden y se parecen en estética a los éxitos. No recomienda nada que el nicho contradiga.
+Genera `channel_analysis.json` y `channel_report.md`. Los patrones salen de comparar los videos del propio canal entre sí, y `channel_niche.py` busca los temas de sus éxitos para juntar videos de otros canales del mismo tema: con ellos arma «Hacé esto primero» (3 a 6 acciones, cada una con su respaldo en el canal y en otros canales, y ejemplos) y elige miniaturas de otros canales que rinden y se parecen en estética a los éxitos. No recomienda nada que el nicho contradiga. Cada acción trae `detail` (por qué, comparación lo hacen/no lo hacen, cómo aplicarlo, videos propios que no lo hacen, ejemplos), y `metrics.sketches` trae bocetos de 3 títulos y texto de miniatura por idea y por video a rehacer: usalos como punto de partida, no como versión final.
 
 La exportación de la aplicación Canal Lab (`app/` del repositorio) agrega métricas autorizadas del propietario (porcentaje medio visto, duración media) y el análisis las compara con la mediana del canal.
 

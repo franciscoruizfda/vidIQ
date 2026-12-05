@@ -293,7 +293,7 @@ def build(folder):
 
     # ---- otros canales del mismo tema: acciones con prueba y miniaturas parecidas que funcionan
     npath = os.path.join(folder, 'niche.json')
-    res_actions, m['look_alikes'], m['niche'], m['reference_channels'], m['packaging'] = [], [], None, [], None
+    res_actions, m['look_alikes'], m['niche'], m['reference_channels'], m['packaging'], m['sketches'] = [], [], None, [], None, []
     if os.path.exists(npath):
         niche = ytlib.load_json(npath)
         others = channel_niche.niche_items(niche, main)
@@ -308,6 +308,7 @@ def build(folder):
         m['look_alikes'] = channel_niche.look_alikes([v for v in ranked[:6]], others)
         m['reference_channels'] = channel_niche.reference_channels(others)
         m['packaging'] = channel_niche.packaging(items, others)
+        m['sketches'] = channel_niche.sketches(res_actions, m['packaging'], items, others)
     m['score'] = _score(m, f)
     order = {'alta': 0, 'media': 1, 'baja': 2, 'info': 3, 'ok': 4}
     recs = sorted([x for x in f if x['level'] in ('alta', 'media', 'baja')], key=lambda x: order[x['level']])
@@ -354,7 +355,20 @@ def render(res):
             if a.get('niche'):
                 ev.append(f"en otros canales del tema {a['niche']['ratio']}×")
             L.append(f"{i}. **{a['title']}.** {a['why']} ({' · '.join(ev)})")
+            det = a.get('detail') or {}
+            if det.get('why_long'):
+                L.append(f"   - Por qué: {det['why_long']}")
+            for c in det.get('compare') or []:
+                if c.get('yes') is not None and c.get('no') is not None:
+                    L.append(f"   - {c['label']}: los que lo hacen {c['yes']}× ({c['n_yes']}) frente a {c['no']}× ({c['n_no']})")
+            L += [f"   - Cómo: {h}" for h in det.get('how') or []]
             L += [f"   - Ejemplo: {x['title']} ({x.get('channel') or 'tu canal'}, {x['perf']}×) {x['url']}" for x in a['examples'][:2]]
+        L.append('')
+    if m.get('sketches'):
+        L.append('## Bocetos de títulos y miniaturas')
+        for x in m['sketches']:
+            L.append(f"- **{x['source']}** · texto de miniatura: «{x['thumb']['text']}»")
+            L += [f"   - {t}" for t in x['titles']]
         L.append('')
     pk = m.get('packaging') or {}
     if pk.get('ideas'):
