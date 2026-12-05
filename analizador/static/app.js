@@ -307,8 +307,8 @@ async function home(mode = 'video') {
   Promise.all([api('/api/reports').catch(err => { v('history').textContent = err.message; return []; }),
                api('/api/channels').catch(err => { v('chistory').textContent = err.message; return []; })]).then(([vids, chans]) => {
     vids = byDate(vids); chans = byDate(chans);
-    v('history').innerHTML = vids.length ? vids.map(x => histCard(x, 'video')).join('') : '<p class="muted">Todavía no analizaste ningún video.</p>';
-    v('chistory').innerHTML = chans.length ? chans.map(x => histCard(x, 'canal')).join('') : '<p class="muted">Todavía no analizaste ningún canal. Elegí «Un canal» arriba.</p>';
+    v('history').innerHTML = vids.length ? vids.map((x, i) => histCard(x, 'video', i === 0)).join('') : '<p class="muted">Todavía no analizaste ningún video.</p>';
+    v('chistory').innerHTML = chans.length ? chans.map((x, i) => histCard(x, 'canal', i === 0)).join('') : '<p class="muted">Todavía no analizaste ningún canal. Elegí «Un canal» arriba.</p>';
     v('hvn').textContent = vids.length ? `${vids.length} · del más reciente al más viejo` : '';
     v('hcn').textContent = chans.length ? `${chans.length} · del más reciente al más viejo` : '';
     const lv = vids[0], lc = chans[0];
@@ -333,16 +333,16 @@ const isNew = iso => iso && (Date.now() - new Date(iso)) < 864e5;
 function delta(now, prev) {
   if (now == null || prev == null) return '';
   const d = Math.round((now - prev) * 10) / 10;
-  if (!d) return `<span class="delta same" title="Igual que el análisis anterior">= ${num(prev)}</span>`;
+  if (!d) return `<span class="delta same" title="Igual que el análisis anterior">sin cambios</span>`;
   return `<span class="delta ${d > 0 ? 'up' : 'down'}" title="Antes: ${num(prev)}">${ic(d > 0 ? 'up' : 'down')} ${d > 0 ? '+' : ''}${num(d)}</span>`;
 }
 // tarjeta del inicio: una por video o canal, la del análisis más reciente
-function histCard(x, kind) {
-  const ch = kind === 'canal', score = ch ? x.score : x.average;
+function histCard(x, kind, newest) {
+  const ch = kind === 'canal', score = ch ? x.score : x.average, fresh = newest && isNew(x.created);
   const img = ch ? (x.thumb ? `/cfiles/${x.id}/thumbs/${x.thumb}.jpg` : '') : (x.thumbnail ? `/files/${x.id}/thumbnail.jpg` : '');
   const sub = ch ? `${x.subscribers ? compact(x.subscribers) + ' suscriptores · ' : ''}${x.n || 0} videos` : `${esc(x.channel || '')} · ${compact(x.views)} vistas`;
-  return `<a class="card hist${isNew(x.created) ? ' fresh' : ''}" href="#/${ch ? 'c' : 'r'}/${x.id}">
-    <span class="himg2">${img ? `<img src="${img}" alt="">` : `<span class="noimg">${ic(ch ? 'tv' : 'play', 'lg')}</span>`}${isNew(x.created) ? '<span class="newb">Nuevo</span>' : ''}</span>
+  return `<a class="card hist${fresh ? ' fresh' : ''}" href="#/${ch ? 'c' : 'r'}/${x.id}">
+    <span class="himg2">${img ? `<img src="${img}" alt="">` : `<span class="noimg">${ic(ch ? 'tv' : 'play', 'lg')}</span>`}${fresh ? '<span class="newb">Nuevo</span>' : ''}</span>
     <div><strong>${esc(x.title || (ch ? 'Canal' : 'Video'))}</strong><span class="muted">${sub}</span>
     <span><span class="score ${scoreClass(score)}">${score ?? '–'}</span>${delta(score, x.prev_score)}
       ${x.alerts ? `<span class="pill bad">${ic('alert')} ${x.alerts}</span>` : ''}</span>
@@ -362,7 +362,7 @@ function historyStrip(hist, cur, base) {
   if (!hist || hist.length < 2) return '';
   return `<div class="hstrip">${ic('clock')}<span class="muted">Análisis de este ${base === 'c' ? 'canal' : 'video'}:</span>
     ${hist.map((h, i) => `<a class="hrun${h.id === cur ? ' on' : ''}" href="#/${base}/${h.id}"${h.id === cur ? ' aria-current="page"' : ''}>
-      ${h.created ? new Date(h.created).toLocaleDateString('es-AR', {day: 'numeric', month: 'short'}) : '?'}${i === 0 ? ' (último)' : ''}
+      ${h.created ? new Date(h.created).toLocaleString('es-AR', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '?'}${i === 0 ? ' (último)' : ''}
       <b class="${scoreClass(h.score)}">${h.score ?? '–'}</b></a>`).join('')}</div>`;
 }
 const chip = (ok, label, hint) => `<span class="chip ${ok ? 'ok' : 'off'}" title="${esc(ok ? 'Disponible' : hint)}">${ok ? '✓' : '–'} ${label}${ok ? '' : ` <small>${esc(hint)}</small>`}</span>`;
